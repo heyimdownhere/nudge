@@ -42,6 +42,14 @@ Settings → Devices & services → Nudge → **Configure**:
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
 
+## Claude fallback (optional)
+The built-in rules always go first: free, instant and offline. When they can't read a task, Nudge **logs it as a rule miss**. If you have put an Anthropic API key in the options, it then **asks Claude Haiku**, the lowest-cost Claude model, whether the task is a location reminder and what the place is.
+- Each task is asked about **once**; the answer is remembered, and only a renamed task is asked again. A **daily cap** (default 100 calls) bounds the cost.
+- Cost: about **$0.0001 per task** (Haiku: $0.10 per million input tokens, $0.50 per million output tokens). The first run over an existing list of ~45 tasks costs well under a cent.
+- Everything is **logged**: each rule miss, Claude's answer with its token count and cost, and any error. The last 300 entries are kept across restarts and are in **Download diagnostics**. The last 10 are in the sensor's `recent_rule_misses` attribute, along with today's calls and cost. The Home Assistant log gets a **warning** whenever Claude finds a reminder the rules missed (so the rules can be improved) or a call fails.
+- Privacy: only the titles of tasks the rules can't read are sent to Anthropic. The API key is stored in Home Assistant and left out of diagnostics.
+- No key, or a cap of 0, means rules only. If the API is unreachable, Nudge logs it, keeps working on rules, and retries an hour later.
+
 ## Dashboard
 Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:
 ```yaml

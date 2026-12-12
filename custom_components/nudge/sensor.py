@@ -58,4 +58,16 @@ class NudgeRemindersSensor(SensorEntity):
             )
         # Reminding first, then the rest by text
         items.sort(key=lambda i: (i["status"] != "reminding", i["text"].lower()))
-        return {"reminders": items, "reminding": sum(i["status"] == "reminding" for i in items)}
+        claude = self._engine.claude
+        recent = [
+            {k: e.get(k) for k in ("at", "event", "summary", "reminder", "error", "cost_usd") if e.get(k) is not None}
+            for e in claude.log[-10:]
+        ]
+        return {
+            "reminders": items,
+            "reminding": sum(i["status"] == "reminding" for i in items),
+            "claude_fallback": "on" if claude.enabled else "off",
+            "claude_calls_today": claude.today.get("calls", 0) if claude.today.get("date") else 0,
+            "claude_cost_today_usd": claude.today.get("cost_usd", 0.0),
+            "recent_rule_misses": recent,
+        }

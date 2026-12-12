@@ -18,12 +18,15 @@ from .const import (
     ALREADY_THERE_NEXT,
     ALREADY_THERE_NOW,
     CONF_ALREADY_THERE,
+    CONF_CLAUDE_CAP,
+    CONF_CLAUDE_KEY,
     CONF_NOTIFY,
     CONF_PERSON,
     CONF_QUIET_END,
     CONF_QUIET_START,
     CONF_SNOOZE,
     CONF_TODO,
+    DEFAULT_CLAUDE_CAP,
     DEFAULT_QUIET_END,
     DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
@@ -34,6 +37,7 @@ from .const import (
     TICK,
     conf_repeat,
 )
+from .claude import ClaudeFallback
 from .parser import match_zones, parse
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,6 +68,9 @@ class NudgeEngine:
             dt_util.parse_time(opts.get(CONF_QUIET_END, DEFAULT_QUIET_END)),
         )
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self.claude = ClaudeFallback(
+            hass, entry.entry_id, opts.get(CONF_CLAUDE_KEY, ""), int(opts.get(CONF_CLAUDE_CAP, DEFAULT_CLAUDE_CAP))
+        )
         self.reminders: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
         self._last_sync: datetime | None = None
@@ -75,6 +82,7 @@ class NudgeEngine:
 
     async def async_start(self) -> None:
         self.reminders = (await self._store.async_load()) or {}
+        await self.claude.async_load()
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
@@ -92,6 +100,7 @@ class NudgeEngine:
         self._unsubs = []
         # Write now: a delayed save still pending would be lost on reload.
         await self._store.async_save(self.reminders)
+        await self.claude.async_flush()
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
@@ -124,6 +133,7 @@ class NudgeEngine:
         items = (resp or {}).get(self.todo, {}).get("items", [])
         open_uids = {item["uid"] for item in items}
         zones = self._zones()
+        ask_claude: list[tuple[str, str]] = []
 
         for item in items:
             uid, summary = item["uid"], item.get("summary", "")
@@ -132,8 +142,13 @@ class NudgeEngine:
                 if known["state"] == WAITING:  # zones may have been added or renamed since
                     known["zones"] = match_zones(known["place"], zones)
                 continue
-            # New, or renamed in Google Tasks: (re)parse the title.
+            # New, or renamed in Google Tasks: (re)parse the title. Rules first;
+            # if they can't read it, an earlier Claude answer, else ask Claude (logged).
             parsed = parse(summary)
+            if parsed is None:
+                answered, parsed = self.claude.lookup(uid, summary)
+                if not answered and self.claude.rule_miss(uid, summary):
+                    ask_claude.append((uid, summary))
             if parsed is None:
                 if known is not None:  # edited into a plain task: stop reminding
                     await self._clear(uid)
@@ -165,7 +180,16 @@ class NudgeEngine:
         for uid in [u for u in self.reminders if u not in open_uids]:
             await self._clear(uid)
             del self.reminders[uid]
+        self.claude.forget(open_uids)
         self._save()
+        if ask_claude:
+            self.hass.async_create_task(self._ask_claude(ask_claude))
+
+    async def _ask_claude(self, todo: list[tuple[str, str]]) -> None:
+        if await self.claude.async_ask(todo):
+            await self.async_sync()  # pick up what Claude found
+            for listener in self._listeners:
+                listener()
 
     def _already_there(self, rem: dict[str, Any]) -> bool:
         """New arrive-reminder while already in the place, and the user wants it now."""

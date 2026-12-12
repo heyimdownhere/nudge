@@ -67,9 +67,10 @@ class Parsed:
     priority: str  # one of PRIORITIES
 
 
-def _canonical_place(raw: str) -> str:
+def canonical_place(raw: str) -> str:
+    """"Back home", "the station", "my apartment" -> "home", "train", "apartment"."""
     raw = raw.strip().lower().rstrip(".!?")
-    raw = re.sub(r"^(?:to|at|in)\s+", "", raw)
+    raw = re.sub(r"^(?:(?:over|down|out|up|round|around)\s+)?(?:to|at|in)\s+", "", raw)  # "over at the gym"
     raw = re.sub(r"^my\s+(?!house$|place$|home$)", "", raw)  # "my apartment" -> "apartment"
     if raw in ("", "home", "back"):
         return "home"
@@ -102,7 +103,7 @@ def parse(title: str) -> Parsed | None:
     text = re.sub(r"^(?:remind me to|remind me|reminder to)\s+", "", text, flags=re.IGNORECASE)
     if not text:
         return None
-    return Parsed(text=text[0].upper() + text[1:], place=_canonical_place(raw_place), event=event, priority=priority)
+    return Parsed(text=text[0].upper() + text[1:], place=canonical_place(raw_place), event=event, priority=priority)
 
 
 def match_zones(place: str, zones: dict[str, str]) -> list[str]:

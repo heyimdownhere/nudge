@@ -14,12 +14,15 @@ from .const import (
     ALREADY_THERE_NEXT,
     ALREADY_THERE_NOW,
     CONF_ALREADY_THERE,
+    CONF_CLAUDE_CAP,
+    CONF_CLAUDE_KEY,
     CONF_NOTIFY,
     CONF_PERSON,
     CONF_QUIET_END,
     CONF_QUIET_START,
     CONF_SNOOZE,
     CONF_TODO,
+    DEFAULT_CLAUDE_CAP,
     DEFAULT_QUIET_END,
     DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
@@ -130,5 +133,11 @@ class NudgeOptionsFlow(OptionsFlow):
                     mode=selector.SelectSelectorMode.LIST,
                 )
             )
+        )
+        fields[vol.Optional(CONF_CLAUDE_KEY, description={"suggested_value": opts.get(CONF_CLAUDE_KEY, "")})] = (
+            selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))
+        )
+        fields[vol.Required(CONF_CLAUDE_CAP, default=opts.get(CONF_CLAUDE_CAP, DEFAULT_CLAUDE_CAP))] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=0, max=1000, step=1, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="calls")
         )
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))

@@ -1,13 +1,24 @@
 {
   "domain": "nudge",
   "name": "Nudge",
-  "after_dependencies": ["google_tasks", "mobile_app", "zone", "person"],
-  "codeowners": ["@heyimdownhere"],
+  "after_dependencies": [
+    "google_tasks",
+    "mobile_app",
+    "zone",
+    "person"
+  ],
+  "codeowners": [
+    "@heyimdownhere"
+  ],
   "config_flow": true,
-  "dependencies": ["todo"],
+  "dependencies": [
+    "todo"
+  ],
   "documentation": "https://github.com/heyimdownhere/nudge",
   "iot_class": "calculated",
   "issue_tracker": "https://github.com/heyimdownhere/nudge/issues",
-  "requirements": [],
-  "version": "0.2.5"
+  "requirements": [
+    "anthropic>=0.125.0"
+  ],
+  "version": "0.3.0"
 }

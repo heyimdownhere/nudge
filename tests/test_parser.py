@@ -59,6 +59,10 @@ class ParseTest(unittest.TestCase):
         self.check("Pick up gas when I get home", "Pick up gas", "home")  # "as" inside "gas"
         self.check("Get stamps when I get to Mike's work", "Get stamps", "mike's work")
 
+    def test_over_at(self):
+        self.check("Grab coffee beans once I'm over at the coffee place", "Grab coffee beans", "coffee place")
+        self.check("Get gas when I'm down at the station", "Get gas", "train")
+
     def test_gemini_rewrites_without_i(self):
         # What Gemini actually saved on 2026-12-12 for "remind me to test Nudge when I leave home"
         self.check("Test Nudge when leaving home", "Test Nudge", "home", event="leave")

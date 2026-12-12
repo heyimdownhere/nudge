@@ -41,7 +41,13 @@
           "snooze_minutes": "Snooze button",
           "already_there": "If you're already there when you make the reminder",
           "quiet_start": "Quiet hours start",
-          "quiet_end": "Quiet hours end"
+          "quiet_end": "Quiet hours end",
+          "claude_api_key": "Anthropic API key (optional)",
+          "claude_daily_cap": "Claude: max calls a day"
+        },
+        "data_description": {
+          "claude_api_key": "When the built-in rules can't read a task, Nudge logs it and asks Claude Haiku (cheapest model, about $0.0001 a task, once per task). Leave empty to use the rules only.",
+          "claude_daily_cap": "Stops asking Claude for the rest of the day after this many calls. 0 = never ask."
         }
       }
     }
