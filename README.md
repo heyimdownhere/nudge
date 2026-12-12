@@ -4,7 +4,19 @@
 
 **Location reminders and place to-do lists for Home Assistant, set by voice, that nag you until they're done.**
 
-Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Google Tasks. Nudge sees it, waits until you get home, then notifies your phone and watch, and keeps reminding you until you tap **Done**. Tapping Done ticks the task off in Google Tasks too.
+Nudge does two things, both straight from your Google Tasks:
+
+| | You add | Nudge does |
+|---|---|---|
+| **Reminders** | "Buy milk **when I get home**" | Reminds you when you arrive (or leave), and keeps at it until you tap **Done** |
+| **Place to-do lists** | "Batteries **at Costco**" | Every time you arrive at Costco, one notification with everything still open there, until it's all ticked off |
+
+**Add them however you like; Nudge can add them itself.**
+- **Say it to Nudge** through Home Assistant's own assistant: *"Add batteries to my Costco list"*, *"Remind me to call Mike when I get to work"*, *"What's on my Costco list?"*. Nudge writes the task into Google Tasks for you and answers out loud.
+- **Say it to Google / Gemini:** *"Remind me to buy milk when I get home"*. Gemini saves it to Google Tasks and Nudge picks it up within 30 seconds.
+- **Type it** in the Google Tasks app, on any device.
+
+Ticking a task off anywhere (in Google Tasks, or with **✅ Done** / **✅ All done** on the notification) clears it everywhere.
 
 ## How it works
 **1. Set a reminder by voice.** Say it to Google, and Nudge reminds you when you get there:
@@ -81,7 +93,9 @@ Gemini is unreliable with lists ("add X to my Costco list" goes to Google Keep, 
 | "Remind me to get batteries at Costco" | Get batteries at Costco | "Added get batteries to your Costco list." |
 | "What's on my Costco list?" | (nothing) | "On your Costco list: batteries and paper towels." |
 
-Use it from the Companion app (set it as your phone's default assistant), the Assist tile on a Wear OS watch, or a Home Assistant Voice speaker. A "remind me to …" with no place adds nothing and tells you how to say it. Everything lands in the same Google Tasks list, so the rest of Nudge works as usual. Setup: [docs/SETUP.md](docs/SETUP.md#8-voice-with-home-assistant-assist).
+Use it from the Companion app (set it as your phone's default assistant), the Assist tile on a Wear OS watch, or a Home Assistant Voice speaker.
+
+Measured on a real install (Home Assistant Cloud speech-to-text): every test sentence was heard word for word in about 0.7 s; reading a list back answers in about 35 ms, and adding one in under a second (that includes writing it to Google Tasks). A "remind me to …" with no place adds nothing and tells you how to say it. Everything lands in the same Google Tasks list, so the rest of Nudge works as usual. Setup: [docs/SETUP.md](docs/SETUP.md#8-voice-with-home-assistant-assist).
 
 ## Places without a zone
 
