@@ -254,6 +254,14 @@ class NudgeEngine:
         for uid in [u for u in self.reminders if u not in open_uids]:
             await self._clear(uid)
             del self.reminders[uid]
+        # A "Where is X?" question whose place has a zone now (answered, or a zone added by
+        # hand): take it off the phone. Sent again here (the sync right after the zone is made, or the first one after a
+        # restart), so a clear that never reached the phone (seen 2026-12-12) gets a second try.
+        for uid, rem in self.reminders.items():
+            if rem["zones"] and "suggestion" in rem:
+                del rem["suggestion"]
+                self._asking_where.pop(rem["place"], None)
+                await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
         self.claude.forget(open_uids)
         self._save()
         await self._refresh_shown_lists()
@@ -573,7 +581,7 @@ class NudgeEngine:
         # Opens the Nudge screen in the app with the map up for this place (the guess
         # pre-pinned). A URI button sends nothing back, so the question stays up to
         # answer afterwards. Android shows 3 buttons max.
-        pick = f"/{PANEL_URL}?pick={uid}"
+        pick = f"/{PANEL_URL}/pick/{uid}"  # a path: the app may drop a ?query
         actions.append({"action": "URI", "title": "🗺️ Pick on map", "uri": pick})
         data["clickAction"] = data["url"] = pick
         await self._notify({"title": f"📍 Where is {name}?", "message": message, "data": data})

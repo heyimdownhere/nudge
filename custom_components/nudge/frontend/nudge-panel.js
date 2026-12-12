@@ -493,17 +493,17 @@ class NudgePanel extends HTMLElement {
     content.innerHTML = html;
   }
 
-  // "Pick on map" on the phone's "Where is X?" notification opens /nudge?pick=<uid>:
-  // open the map for it straight away, then drop the parameter so a reload doesn't reopen it.
+  // "Pick on map" on the phone's "Where is X?" notification opens /nudge/pick/<uid> (0.6.1-0.6.6
+  // used /nudge?pick=<uid>, still understood): open the map for it straight away, then go back
+  // to plain /nudge so a reload doesn't reopen it. Already answered: just show the screen.
   _checkPickLink() {
-    const params = new URLSearchParams(window.location.search);
-    const uid = params.get("pick");
-    if (!uid || !this._hass || this.shadowRoot.querySelector(".sheet")) return;
-    params.delete("pick");
-    const rest = params.toString();
-    history.replaceState(history.state, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    if (!this._hass || this.shadowRoot.querySelector(".sheet")) return;
+    const loc = window.location;
+    const m = loc.pathname.match(/\/pick\/([^/?#]+)/);
+    const uid = m ? decodeURIComponent(m[1]) : new URLSearchParams(loc.search).get("pick");
+    if (!uid) return;
+    history.replaceState(history.state, "", loc.pathname.replace(/\/pick\/.*/, ""));
     if (this._data().noZone.some((r) => r.uid === uid)) this._openMap(uid);
-    else this._toast("That place is already set, or the reminder is done.");
   }
 
   connectedCallback() {

@@ -92,3 +92,15 @@ async def test_set_place_rejects_bad_coordinates(hass, world, zones):
     await setup(hass, world, [{"uid": "d", "summary": "Return the drill when I get to Menards"}])
     with pytest.raises(Exception):
         await call(hass, "set_place", uid="d", latitude=123, longitude=0)
+
+
+async def test_answered_question_cleared_again_on_next_sync(hass, world, zones):
+    """The phone missed the clear once (2026-12-12): the sync after the zone is made sends it
+    again (and a restart would too, for a question still marked as asked), then never again."""
+    eng = await setup(hass, world, [{"uid": "j", "summary": "Tell Jean sinks when I get to Jean's house"}])
+    assert "suggestion" in eng.reminders["j"]  # asked "Where is Jean's House?"
+    await call(hass, "set_place", uid="j", latitude=42.5, longitude=-88.0)
+    assert world.cleared.count("nudge-zone-j") == 2 and "suggestion" not in eng.reminders["j"]
+    world.sent.clear()
+    await eng.async_sync()
+    assert world.cleared == []  # only once

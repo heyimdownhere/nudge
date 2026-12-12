@@ -54,7 +54,7 @@ async def test_found_use_it(hass, world, zones, fake_openstreetmap):
     # Pick on map opens the Nudge screen in the app with the map up (URI: nothing comes
     # back to HA), and the notification is sticky, so the question is still there afterwards.
     map_btn = ask["data"]["actions"][2]
-    assert map_btn["action"] == "URI" and map_btn["uri"] == "/nudge?pick=c"
+    assert map_btn["action"] == "URI" and map_btn["uri"] == "/nudge/pick/c"
     assert ask["data"]["sticky"] is True and ask["data"]["clickAction"] == map_btn["uri"]
     await tap(hass, "NUDGE_ZONE_USE::c")
     zone = next(s for s in hass.states.async_all("zone") if s.name == "Costco")
@@ -72,7 +72,7 @@ async def test_not_found_im_here_now_fires(hass, world, zones, fake_openstreetma
     ask = world.shown[-1]
     assert ask["title"] == "📍 Where is Mom's House?"
     assert [a["title"] for a in ask["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
-    assert ask["data"]["clickAction"] == "/nudge?pick=m"
+    assert ask["data"]["clickAction"] == "/nudge/pick/m"
     await move(hass, "not_home", latitude=41.8, longitude=-87.6)
     await tap(hass, "NUDGE_ZONE_HERE::m")
     zone = next(s for s in hass.states.async_all("zone") if s.name == "Mom's House")
