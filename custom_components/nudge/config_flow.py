@@ -16,8 +16,12 @@ from .const import (
     CONF_ALREADY_THERE,
     CONF_NOTIFY,
     CONF_PERSON,
+    CONF_QUIET_END,
+    CONF_QUIET_START,
     CONF_SNOOZE,
     CONF_TODO,
+    DEFAULT_QUIET_END,
+    DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
     DOMAIN,
     PRIORITY,
@@ -114,6 +118,10 @@ class NudgeOptionsFlow(OptionsFlow):
             key = conf_repeat(prio)
             fields[vol.Required(key, default=opts.get(key, PRIORITY[prio]["repeat"]))] = _minutes(1440)
         fields[vol.Required(CONF_SNOOZE, default=opts.get(CONF_SNOOZE, DEFAULT_SNOOZE))] = _minutes(240)
+        fields[vol.Required(CONF_QUIET_START, default=opts.get(CONF_QUIET_START, DEFAULT_QUIET_START))] = (
+            selector.TimeSelector()
+        )
+        fields[vol.Required(CONF_QUIET_END, default=opts.get(CONF_QUIET_END, DEFAULT_QUIET_END))] = selector.TimeSelector()
         fields[vol.Required(CONF_ALREADY_THERE, default=opts.get(CONF_ALREADY_THERE, ALREADY_THERE_NEXT))] = (
             selector.SelectSelector(
                 selector.SelectSelectorConfig(

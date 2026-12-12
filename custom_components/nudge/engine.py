@@ -20,8 +20,12 @@ from .const import (
     CONF_ALREADY_THERE,
     CONF_NOTIFY,
     CONF_PERSON,
+    CONF_QUIET_END,
+    CONF_QUIET_START,
     CONF_SNOOZE,
     CONF_TODO,
+    DEFAULT_QUIET_END,
+    DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
     DOMAIN,
     PRIORITY,
@@ -54,6 +58,10 @@ class NudgeEngine:
         }
         self.snooze = timedelta(minutes=int(opts.get(CONF_SNOOZE, DEFAULT_SNOOZE)) or DEFAULT_SNOOZE)
         self.already_there: str = opts.get(CONF_ALREADY_THERE, ALREADY_THERE_NEXT)
+        self.quiet = (
+            dt_util.parse_time(opts.get(CONF_QUIET_START, DEFAULT_QUIET_START)),
+            dt_util.parse_time(opts.get(CONF_QUIET_END, DEFAULT_QUIET_END)),
+        )
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self.reminders: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
@@ -203,6 +211,11 @@ class NudgeEngine:
     def _on_tick(self, now: datetime) -> None:
         for uid, rem in self.reminders.items():
             if rem["state"] == FIRING and rem["next_at"] and dt_util.parse_datetime(rem["next_at"]) <= now:
+                held = self._next_repeat(now, rem)
+                if held != now:  # due during quiet hours (e.g. HA was down): wait for the morning
+                    rem["next_at"] = held.isoformat()
+                    self._save()
+                    continue
                 rem["next_at"] = None  # _fire sets the next one; avoids double fires
                 self.hass.async_create_task(self._fire(uid))
         # The Google Tasks list only changes state when its open count does,
@@ -245,7 +258,7 @@ class NudgeEngine:
         cfg = PRIORITY[rem["priority"]]
         repeat = self.repeat[rem["priority"]]
         rem["count"] += 1
-        rem["next_at"] = (dt_util.utcnow() + timedelta(minutes=repeat)).isoformat() if repeat else None
+        rem["next_at"] = self._next_repeat(dt_util.utcnow() + timedelta(minutes=repeat), rem).isoformat() if repeat else None
         self._save()
 
         where = "Arrived at" if rem["event"] == "arrive" else "Leaving"
@@ -268,6 +281,21 @@ class NudgeEngine:
             data["sticky"] = True
         title = f"📍 {where} {place}" + (f" · reminder {rem['count']}" if rem["count"] > 1 else "")
         await self._notify({"title": title, "message": rem["text"], "data": data})
+
+    def _next_repeat(self, when: datetime, rem: dict[str, Any]) -> datetime:
+        """Move a repeat that falls in quiet hours to their end (urgent ones are not moved)."""
+        start, end = self.quiet
+        if rem["priority"] == "urgent" or not start or not end or start == end:
+            return when
+        local = dt_util.as_local(when)
+        t = local.time()
+        quiet = start <= t < end if start < end else (t >= start or t < end)
+        if not quiet:
+            return when
+        wake = local.replace(hour=end.hour, minute=end.minute, second=0, microsecond=0)
+        if wake <= local:
+            wake += timedelta(days=1)
+        return dt_util.as_utc(wake)
 
     async def _send_no_zone(self, uid: str, place: str) -> None:
         await self._notify(

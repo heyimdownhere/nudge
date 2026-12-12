@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from custom_components.nudge.const import DOMAIN
 
@@ -36,6 +37,12 @@ async def later(hass: HomeAssistant, freezer, minutes: float) -> None:
     freezer.tick(timedelta(minutes=minutes))
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
+
+
+def at_local(freezer, hour: int, minute: int = 0) -> None:
+    """Pin the clock to today at hour:minute in Home Assistant's time zone."""
+    now = dt_util.now()
+    freezer.move_to(dt_util.as_utc(now.replace(hour=hour, minute=minute, second=0, microsecond=0)))
 
 
 async def resync(hass, entry) -> None:
@@ -77,6 +84,7 @@ async def test_any_train_station(hass, world):
 
 
 async def test_repeats_by_priority_until_done(hass, world, freezer):
+    at_local(freezer, 12)  # midday: outside quiet hours
     entry = await setup(hass, world, [{"uid": "h", "summary": "Important: pay rent when I get home"}])
     await move(hass, "home")
     assert len(world.shown) == 1
@@ -96,6 +104,7 @@ async def test_repeats_by_priority_until_done(hass, world, freezer):
 
 
 async def test_repeat_option_and_snooze(hass, world, freezer):
+    at_local(freezer, 12)  # midday: outside quiet hours
     await setup(
         hass, world, [{"uid": "n", "summary": "Water plants when I get home"}], options={"repeat_normal": 0, "snooze_minutes": 5}
     )
@@ -157,6 +166,7 @@ async def test_already_there_now(hass, world):
 
 
 async def test_survives_restart(hass, world, freezer):
+    at_local(freezer, 12)  # midday: outside quiet hours
     entry = await setup(hass, world, [{"uid": "s", "summary": "Urgent: feed Lilly when I get home"}])
     await move(hass, "home")
     assert world.shown[0]["data"]["channel"] == "alarm_stream" and world.shown[0]["data"]["sticky"]
@@ -206,3 +216,60 @@ async def test_sensor_lists_reminders(hass, world):
     state = hass.states.get("sensor.nudge_reminders")
     assert state.attributes["reminding"] == 1
     assert state.attributes["reminders"][0]["text"] == "Buy milk"
+
+
+async def test_quiet_hours_hold_repeats_until_morning(hass, world, freezer):
+    at_local(freezer, 21, 50)
+    await setup(hass, world, [{"uid": "q", "summary": "Important: pay rent when I get home"}])
+    await move(hass, "home")  # arriving always reminds, even late
+    assert len(world.shown) == 1
+    await later(hass, freezer, 16)  # 22:06: a repeat would be due, but it is quiet
+    await later(hass, freezer, 60 * 4)  # 02:06
+    assert len(world.shown) == 1
+    at_local(freezer, 7, 1)
+    freezer.tick(timedelta(days=1))
+    await later(hass, freezer, 0.5)
+    assert len(world.shown) == 2
+
+
+async def test_quiet_hours_do_not_hold_urgent(hass, world, freezer):
+    at_local(freezer, 23, 0)
+    await setup(hass, world, [{"uid": "u", "summary": "Urgent: take pills when I get home"}])
+    await move(hass, "home")
+    await later(hass, freezer, 6)
+    assert len(world.shown) == 2
+
+
+async def test_quiet_hours_off(hass, world, freezer):
+    at_local(freezer, 23, 0)
+    await setup(
+        hass,
+        world,
+        [{"uid": "o", "summary": "Important: pay rent when I get home"}],
+        options={"quiet_start": "00:00:00", "quiet_end": "00:00:00"},
+    )
+    await move(hass, "home")
+    await later(hass, freezer, 16)
+    assert len(world.shown) == 2
+
+
+async def test_overdue_repeat_after_downtime_waits_for_morning(hass, world, freezer):
+    at_local(freezer, 21, 0)
+    entry = await setup(hass, world, [{"uid": "x", "summary": "Pay rent when I get home"}])
+    await move(hass, "home")
+    rem = engine(hass, entry).reminders["x"]
+    assert len(world.shown) == 1
+    at_local(freezer, 3, 0)  # as if HA was off and comes back at 3 AM with the repeat overdue
+    freezer.tick(timedelta(days=1))
+    rem["next_at"] = (dt_util.utcnow() - timedelta(hours=1)).isoformat()
+    await later(hass, freezer, 0.5)
+    assert len(world.shown) == 1
+    assert dt_util.as_local(dt_util.parse_datetime(rem["next_at"])).hour == 7
+
+
+async def test_diagnostics(hass, world):
+    from custom_components.nudge.diagnostics import async_get_config_entry_diagnostics
+
+    entry = await setup(hass, world, [{"uid": "g", "summary": "Buy milk when I get to the gym"}])
+    diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert diag["reminders"]["g"]["zones"] == ["zone.gym"] and diag["person_state"] == "not_home"

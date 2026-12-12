@@ -14,6 +14,12 @@ CONF_ALREADY_THERE = "already_there"
 ALREADY_THERE_NEXT = "next"  # "when I get home" said at home: wait for the next arrival
 ALREADY_THERE_NOW = "now"  # ...or remind right away
 DEFAULT_SNOOZE = 15
+# Quiet hours: repeats that fall in this window wait until it ends (urgent ones
+# still ring). Same start and end = no quiet hours.
+CONF_QUIET_START = "quiet_start"
+CONF_QUIET_END = "quiet_end"
+DEFAULT_QUIET_START = "22:00:00"
+DEFAULT_QUIET_END = "07:00:00"
 
 
 def conf_repeat(priority: str) -> str:

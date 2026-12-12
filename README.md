@@ -36,6 +36,7 @@ Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a W
 Settings → Devices & services → Nudge → **Configure**:
 - How often Normal, High and Urgent reminders repeat (0 = remind once; Low always reminds once).
 - How long the ⏰ snooze button waits.
+- Quiet hours (default 10 PM–7 AM): repeats that come due then wait until the morning; urgent reminders still ring, and arriving somewhere always reminds you. Same start and end turns them off.
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.

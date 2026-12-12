@@ -33,13 +33,15 @@
     "step": {
       "init": {
         "title": "Nudge options",
-        "description": "How often Nudge repeats a reminder until you tap Done (0 = remind once). Low priority always reminds once.",
+        "description": "How often Nudge repeats a reminder until you tap Done (0 = remind once). Low priority always reminds once. Repeats that fall in quiet hours wait until they end; urgent ones still ring. Set start and end the same to turn quiet hours off.",
         "data": {
           "repeat_normal": "Normal: repeat every",
           "repeat_high": "High: repeat every",
           "repeat_urgent": "Urgent: repeat every",
           "snooze_minutes": "Snooze button",
-          "already_there": "If you're already there when you make the reminder"
+          "already_there": "If you're already there when you make the reminder",
+          "quiet_start": "Quiet hours start",
+          "quiet_end": "Quiet hours end"
         }
       }
     }
