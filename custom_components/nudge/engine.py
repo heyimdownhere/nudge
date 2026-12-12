@@ -489,7 +489,10 @@ class NudgeEngine:
         place = rem["place"]
         other = self._asking_where.get(place)
         if other and other != uid and other in self.reminders and not self.reminders[other]["zones"]:
-            return  # one question per place: that answer fixes both reminders
+            # One question per place (its answer fixes every task there), but show it
+            # again, now listing this task too, so a new task never arrives silently.
+            await self._post_where(other, alert=True)
+            return
         self._asking_where[place] = uid
         found = None
         if self.auto_zones:
@@ -512,12 +515,19 @@ class NudgeEngine:
         self._save()
         await self._post_where(uid)
 
-    async def _post_where(self, uid: str) -> None:
-        """The "Where is X?" notification, from the stored search result."""
+    async def _post_where(self, uid: str, alert: bool = False) -> None:
+        """The "Where is X?" notification, from the stored search result.
+
+        alert=False: re-posted silently (after a restart); True: buzz (a new task)."""
         rem = self.reminders.get(uid)
         if not rem or rem["zones"]:
             return
         place = rem["place"]
+        waiting = [rem["text"]] + [
+            r["text"] for u, r in self.reminders.items() if u != uid and r["place"] == place and not r["zones"]
+        ]
+        quoted = [f"\u201c{t}\u201d" for t in waiting]
+        tasks = quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
         found = places.Found(**rem["suggestion"]) if rem.get("suggestion") else None
         name = _place_name(place)
         actions = [{"action": f"{ACTION_ZONE_HERE}{uid}", "title": "📍 I'm here now"}]
@@ -526,11 +536,11 @@ class NudgeEngine:
             "channel": PRIORITY["normal"]["channel"],
             "actions": actions,
             "sticky": True,  # tapping it to look at the map doesn't dismiss the question
-            "alert_once": True,  # re-posting it (after a restart) doesn't buzz again
+            "alert_once": not alert,  # re-posting it after a restart doesn't buzz again
         }
         if found:
             message = (
-                f"For \u201c{rem['text']}\u201d. Closest match: {found.label}, {places.miles(found.distance_m)} "
+                f"For {tasks}. Closest match: {found.label}, {places.miles(found.distance_m)} "
                 f"from home. Save it as the \u201c{name}\u201d zone? Tap Map to check it first."
             )
             actions.insert(0, {"action": f"{ACTION_ZONE_USE}{uid}", "title": "✅ Use it"})
@@ -540,7 +550,7 @@ class NudgeEngine:
             data["clickAction"] = data["url"] = found.map_url
         else:
             message = (
-                f"For \u201c{rem['text']}\u201d: couldn't find \u201c{place}\u201d near home. "
+                f"For {tasks}: couldn't find \u201c{place}\u201d near home. "
                 f"Tap \u201cI'm here now\u201d when you're there, or add a zone named \u201c{name}\u201d."
             )
         await self._notify({"title": f"📍 Where is {name}?", "message": message, "data": data})

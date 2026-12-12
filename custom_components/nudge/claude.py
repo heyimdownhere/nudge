@@ -193,6 +193,9 @@ class ClaudeFallback:
         retry = self._retry_at.get(uid)
         if retry is not None and dt_util.utcnow() < retry:
             return False
+        self._roll_day()
+        if self.today["calls"] >= self.daily_cap:
+            return False  # today's cap is used up: wait for tomorrow (logged once, when it was hit)
         # Mark as queued now, so a sync that runs while Claude is still answering
         # doesn't queue it a second time (that asked the same task up to 6 times).
         self._inflight.add(uid)

@@ -87,7 +87,12 @@ async def test_one_question_per_place(hass, world, zones, fake_openstreetmap):
         hass, world,
         [{"uid": "a", "summary": "Buy batteries when I get to Costco"}, {"uid": "b", "summary": "Buy tea when I get to Costco"}],
     )
-    assert sum(n["title"] == "📍 Where is Costco?" for n in world.shown) == 1
+    asks = [n for n in world.shown if n["title"] == "📍 Where is Costco?"]
+    # Asked once, then shown again (same notification, buzzing) when the second task
+    # arrived, so it never arrives silently; the last one lists both tasks.
+    assert len(asks) == 2 and len({n["data"]["tag"] for n in asks}) == 1
+    assert "\u201cBuy batteries\u201d and \u201cBuy tea\u201d" in asks[-1]["message"] or "\u201cBuy tea\u201d and \u201cBuy batteries\u201d" in asks[-1]["message"]
+    assert asks[-1]["data"]["alert_once"] is False
     asked = next(u for u in ("a", "b") if eng.reminders[u].get("suggestion"))
     await tap(hass, f"NUDGE_ZONE_USE::{asked}")
     assert eng.reminders["a"]["zones"] and eng.reminders["b"]["zones"]  # one zone fixes both
