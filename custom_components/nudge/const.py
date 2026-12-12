@@ -33,9 +33,9 @@ TICK = timedelta(seconds=30)
 RESYNC = timedelta(minutes=2)  # re-read Home Assistant's copy of the list (no API call)
 # Home Assistant's Google Tasks integration only fetches from Google every 30
 # minutes. Nudge asks it to fetch the chosen list (1 Google API call) this often,
-# and whenever the person arrives or leaves somewhere: ~300-350 calls a day,
+# and whenever the person arrives or leaves somewhere: ~720-800 calls a day,
 # far below the free Tasks API quota.
-REFRESH = timedelta(minutes=5)
+REFRESH = timedelta(minutes=2)
 
 # Android keeps a channel's sound and vibration from the first notification
 # sent on it. Change one here? Rename the channel too, or Android ignores it.

@@ -284,10 +284,10 @@ async def test_task_said_just_before_arriving(hass, world):
     assert [n["message"] for n in world.shown] == ["Buy milk"]
 
 
-async def test_refreshes_google_every_5_minutes(hass, world, freezer):
+async def test_refreshes_google_every_2_minutes(hass, world, freezer):
     at_local(freezer, 12)
     await setup(hass, world, [])
     start = world.refreshes
-    for _ in range(12):  # one hour in 5-minute steps
-        await later(hass, freezer, 5)
-    assert 11 <= world.refreshes - start <= 13
+    for _ in range(30):  # one hour in 2-minute steps
+        await later(hass, freezer, 2)
+    assert 29 <= world.refreshes - start <= 31

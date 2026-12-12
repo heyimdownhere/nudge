@@ -38,6 +38,7 @@ Low: quiet, no repeat · Normal: short buzz, 60 min · High: double buzz, 15 min
 - **0.2**: engine tests inside a test Home Assistant; options (repeat times, snooze, "already there": wait for next arrival by default, or fire now); follows renames in Google Tasks; phone picked from the person; "Urgent:" with a colon; state saved on reload. Still to do: first test on the real server and phone.
 - **0.2.1**: more phrasings ("next time I'm at", "when I get back", "as I leave", "when I'm leaving", "my apartment", "…tonight"); GPS dropouts ignored; zones added later join waiting reminders; reminders sensor for dashboards.
 - **0.2.2**: quiet hours for repeats (default 22:00–07:00, urgent exempt; overdue repeats after downtime wait too); diagnostics download; HACS minimum HA 2024.12.
-- **0.2.3** (now): fetches the chosen Google Tasks list every 5 min and on every arrive/leave (HA itself only every 30 min), so a reminder said just before arriving still fires.
+- **0.2.3**: fetches the chosen Google Tasks list every 5 min and on every arrive/leave (HA itself only every 30 min), so a reminder said just before arriving still fires.
+- **0.2.4** (now): Google Tasks fetched every 2 min instead of 5 (~720-800 API calls a day). First GitHub release (HACS installs releases).
 - **0.3**: quick-add dashboard card (`milk @tesco !!`).
 - **Later**: time windows ("only weekdays"), Bluetooth/Wi-Fi triggers (car connected), Assist intent as a second voice route, watch tile.
