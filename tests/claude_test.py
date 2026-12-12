@@ -183,3 +183,20 @@ async def test_classify_errors(hass):
         await async_classify(hass, SimpleNamespace(messages=FakeMessages(response("", stop="refusal"))), "x")
     with pytest.raises(ClaudeError, match="unreadable"):
         await async_classify(hass, SimpleNamespace(messages=FakeMessages(response("not json"))), "x")
+
+
+async def test_answers_from_older_prompt_are_asked_again(hass, world, fake_claude):
+    """A prompt change (PROMPT_VERSION) re-checks cached answers; a reminder that turns
+    out to be a plain errand is dropped."""
+    errand = "Go to the store for Greek yogurt sauce"
+    entry = await setup(hass, world, [{"uid": "g", "summary": errand}], options={"claude_api_key": "k"})
+    e = eng(hass, entry)
+    # As if version 1 of the prompt had called this a reminder:
+    e.claude.cache["g"] = {"summary": errand, "answer": reminder("Buy Greek yogurt sauce", "store")}
+    e.reminders.clear()
+    calls_before = len(fake_claude.calls)
+    await e.async_sync()
+    await hass.async_block_till_done()
+    assert fake_claude.calls[calls_before:] == [errand]  # asked again with the new instructions
+    assert e.claude.cache["g"]["prompt"] == claude_mod.PROMPT_VERSION
+    assert "g" not in e.reminders

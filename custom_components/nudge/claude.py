@@ -27,6 +27,8 @@ from .parser import PRIORITIES, Parsed, canonical_place
 _LOGGER = logging.getLogger(__name__)
 
 MODEL = "claude-haiku-5-5"  # lowest-cost current Claude model
+# Bump when SYSTEM changes: cached answers from an older prompt are asked again.
+PROMPT_VERSION = 2
 PRICE_IN = 0.10 / 1_000_000  # $ per input token
 PRICE_OUT = 0.50 / 1_000_000  # $ per output token
 LOG_SIZE = 300
@@ -38,6 +40,10 @@ SYSTEM = (
     "location reminder: something to do when the person arrives at, or leaves, a place (home, work, "
     "a shop, a gym, a station, someone's house...). Reminders tied only to a time or date (\"at 6\", "
     "\"tomorrow\") and plain to-dos are NOT location reminders.\n"
+    "Only answer true when the item ties the task to being at a place: it should happen when, once, "
+    "next time or as soon as the person is at, gets to, arrives at or leaves that place. An errand that "
+    "just names where to go (\"Go to the store for milk\", \"Pick up the dry cleaning\") is a plain "
+    "to-do: answer false.\n"
     "Fill in:\n"
     "- is_location_reminder: true or false.\n"
     "- text: the thing to do, short, without the place part, e.g. \"Buy milk\". \"\" if not a location reminder.\n"
@@ -163,7 +169,12 @@ class ClaudeFallback:
     def lookup(self, uid: str, summary: str) -> tuple[bool, Parsed | None]:
         """(known, reminder) from an earlier Claude answer for this exact wording."""
         hit = self.cache.get(uid)
-        if hit is None or hit.get("summary") != summary or "answer" not in hit:
+        if (
+            hit is None
+            or hit.get("summary") != summary
+            or "answer" not in hit
+            or hit.get("prompt", 1) != PROMPT_VERSION  # asked with older instructions: ask again
+        ):
             return False, None
         return True, (to_parsed(hit["answer"]) if hit["answer"] else None)
 
@@ -210,7 +221,12 @@ class ClaudeFallback:
                 cost = tin * PRICE_IN + tout * PRICE_OUT
                 self.today["calls"] += 1
                 self.today["cost_usd"] = round(self.today["cost_usd"] + cost, 6)
-                self.cache[uid] = {"summary": summary, "answer": answer, "at": dt_util.now().isoformat(timespec="seconds")}
+                self.cache[uid] = {
+                    "summary": summary,
+                    "answer": answer,
+                    "prompt": PROMPT_VERSION,
+                    "at": dt_util.now().isoformat(timespec="seconds"),
+                }
                 parsed = to_parsed(answer)
                 if parsed:
                     # The rules missed a real reminder: worth a look, so it's a warning.

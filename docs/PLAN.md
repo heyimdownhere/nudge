@@ -41,6 +41,7 @@ Low: quiet, no repeat · Normal: short buzz, 60 min · High: double buzz, 15 min
 - **0.2.3**: fetches the chosen Google Tasks list every 5 min and on every arrive/leave (HA itself only every 30 min), so a reminder said just before arriving still fires.
 - **0.2.4**: Google Tasks fetched every 2 min instead of 5 (~720-800 API calls a day). First GitHub release (HACS installs releases).
 - **0.2.5**: accepts Gemini's rewrites without "I" ("Test Nudge when leaving home", "upon arriving at", "when at the gym", "before leaving the house"). Found in the first real voice test.
-- **0.3.0** (now): optional Claude fallback: tasks the rules can't read are logged, then asked once to Claude Haiku (lowest cost), with a daily cap and a persistent log (diagnostics, sensor, HA log warnings for rule gaps). Rules also strip "over at" / "down at".
+- **0.3.0**: optional Claude fallback: tasks the rules can't read are logged, then asked once to Claude Haiku (lowest cost), with a daily cap and a persistent log (diagnostics, sensor, HA log warnings for rule gaps). Rules also strip "over at" / "down at".
+- **0.3.1** (now): Claude prompt tightened (an errand that only names a place, "Go to the store for X", is a plain to-do); answers from an older prompt are re-checked. Found on the first real run: 40 tasks for $0.0035, 2 errands misread.
 - **0.4**: quick-add dashboard card (`milk @tesco !!`); review the Claude log for rule gaps and fold them into the rules.
 - **Later**: time windows ("only weekdays"), Bluetooth/Wi-Fi triggers (car connected), Assist intent as a second voice route, watch tile.
