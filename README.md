@@ -18,6 +18,15 @@ Nudge does two things, both straight from your Google Tasks:
 
 Ticking a task off anywhere (in Google Tasks, or with **✅ Done** / **✅ All done** on the notification) clears it everywhere.
 
+## What it looks like
+On your phone, Nudge notifications have buttons, so you never need to open anything. The **Nudge** screen in Home Assistant (in the phone app and in a browser on your computer) shows everything at once.
+
+![Two phones. Left: the notification shade with three Nudge notifications: "At Home, reminder 2: Take the bins out" with Done and 15 min buttons; "At Costco: 3 on your list" with All done and Open list; "Where is Maple Street Library?" with Use it, I am here now and Pick on map. Right: the Nudge screen in the Home Assistant app with counts for reminding now, waiting and lists, a quick-add box, and two reminders with Done and snooze buttons.](docs/img/phone.png)
+
+![The Nudge screen in Home Assistant in a desktop browser, with the sidebar on the left: counts, quick add, reminders that are going off now, a place that needs a zone with a Pick on map button, waiting reminders grouped by Home, Gym and Work, and the Costco and Hardware Store lists.](docs/img/pc.png)
+
+<sub>Example data. The screenshots come from the real Nudge screen code; `scripts/screenshots/shoot.js` regenerates them.</sub>
+
 ## How it works
 **1. Set a reminder by voice.** Say it to Google, and Nudge reminds you when you get there:
 
@@ -33,7 +42,7 @@ Ticking a task off anywhere (in Google Tasks, or with **✅ Done** / **✅ All d
 
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.5, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback and auto zones are covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
+> **Status: 0.6, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback, auto zones and the Nudge screen are in daily use; the engine is covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
 
 ## What you can say
 | You say | Nudge does |
@@ -172,3 +181,5 @@ python -m pytest -q                    # parser, engine and setup/options tests 
 The test harness lags behind Home Assistant releases (it ran 2026.10 when Home Assistant 2026.12 moved its zone list, and that bug only showed on a real install). After each HA release, install that version and run `python scripts/ha_compat_check.py`: it checks every HA internal Nudge relies on (Assist sentence triggers, the zone list, storage, todo services, selectors, the brand folder).
 
 When something goes wrong on a real install, read the logs first: Home Assistant's log (search "nudge") and Nudge's own log in Download diagnostics.
+
+The README screenshots are made from the real `nudge-panel.js` with example data (`scripts/screenshots/demo.html`, `notifications.html`). After changing the Nudge screen or the notification wording, regenerate them with `node scripts/screenshots/shoot.js` (needs Playwright) and commit `docs/img/phone.png` and `docs/img/pc.png`.
