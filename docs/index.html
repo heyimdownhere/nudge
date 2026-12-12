@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nudge</title>
+<meta name="description" content="Location reminders for Home Assistant: set them by voice with Google, get nagged until they're done.">
+<style>
+:root{--bg:#fbfaf7;--fg:#1d1d1f;--dim:#5f6268;--line:#e3e1dc;--card:#fff;--accent:#E8590C}
+@media (prefers-color-scheme:dark){:root{--bg:#121214;--fg:#f1f1f3;--dim:#a3a6ad;--line:#2a2b30;--card:#1b1c20;--accent:#FF8A4C}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:820px;margin:0 auto;padding:48px 20px 64px}
+h1{font-size:2.3rem;line-height:1.15;margin:0}h2{font-size:1.15rem;margin:40px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.tag{color:var(--dim);margin:6px 0 0;font-size:1.1rem}a{color:var(--accent)}
+.say{margin:28px 0;padding:18px 20px;border-radius:14px;background:var(--card);border:1px solid var(--line);font-size:1.15rem}
+.say b{color:var(--accent)}
+ol.flow{padding-left:22px}ol.flow li{margin:6px 0}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}th{color:var(--dim);font-weight:600}
+ul.links{list-style:none;padding:0;margin:0}ul.links li{padding:10px 0;border-bottom:1px solid var(--line)}
+.btns{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0}.btns a{padding:10px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);text-decoration:none;font-weight:600}
+.btns a.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+</style>
+</head>
+<body>
+<main>
+<h1>📍 Nudge</h1>
+<p class="tag">Location reminders for Home Assistant. Set them by voice with Google; they keep nudging you until they're done.</p>
+
+<div class="say">“Hey Google, remind me to <b>buy milk</b> when I get <b>home</b>.”</div>
+
+<div class="btns">
+<a class="primary" href="https://github.com/heyimdownhere/nudge#install">Install</a>
+<a href="https://github.com/heyimdownhere/nudge">Source on GitHub</a>
+</div>
+
+<h2>How it works</h2>
+<ol class="flow">
+<li>Gemini saves the reminder to Google Tasks, as “Buy milk when I get home”.</li>
+<li>Home Assistant's Google Tasks integration brings the list into Home Assistant.</li>
+<li>Nudge reads the place (home, work, the train, the gym, or any zone you name).</li>
+<li>When you arrive (or leave), your phone and watch get a notification with <b>Done</b> and <b>15 min</b> buttons.</li>
+<li>It repeats until you tap Done, which also ticks it off in Google Tasks.</li>
+</ol>
+
+<h2>Priorities</h2>
+<table>
+<tr><th>Say</th><th>Feels like</th><th>Repeats</th></tr>
+<tr><td>“…low priority”</td><td>Quiet</td><td>Never</td></tr>
+<tr><td>(nothing)</td><td>One short buzz</td><td>Hourly</td></tr>
+<tr><td>“…important”</td><td>Double buzz</td><td>Every 15 min</td></tr>
+<tr><td>“Urgent…”</td><td>Rings like an alarm, even on silent</td><td>Every 5 min</td></tr>
+</table>
+
+<h2>Docs</h2>
+<ul class="links">
+<li><a href="https://github.com/heyimdownhere/nudge/blob/main/README.md">README</a>: what you can say, install, development</li>
+<li><a href="https://github.com/heyimdownhere/nudge/blob/main/docs/PLAN.md">Plan</a>: why Home Assistant, the voice route, roadmap</li>
+</ul>
+</main>
+</body>
+</html>

@@ -1,0 +1,24 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Nudge",
+        "description": "Nudge watches a task list for things like \"Buy milk when I get home\" and reminds you when you arrive, until you tap Done.",
+        "data": {
+          "todo_entity": "Task list Gemini saves to",
+          "person": "Who to track",
+          "notify_service": "Phone to notify"
+        },
+        "data_description": {
+          "todo_entity": "Usually your Google Tasks \"My Tasks\" list.",
+          "person": "Their zone changes trigger the reminders.",
+          "notify_service": "The Home Assistant Companion app on that phone."
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Nudge is already set up for this list and person.",
+      "no_phone": "No phone with the Home Assistant Companion app was found. Install the app and log in first."
+    }
+  }
+}

@@ -1,0 +1,70 @@
+"""Run with: python3 -m unittest discover tests"""
+
+import importlib.util
+import pathlib
+import sys
+import unittest
+
+_PATH = pathlib.Path(__file__).parents[1] / "custom_components" / "nudge" / "parser.py"
+_spec = importlib.util.spec_from_file_location("nudge_parser", _PATH)
+parser = importlib.util.module_from_spec(_spec)
+sys.modules["nudge_parser"] = parser
+_spec.loader.exec_module(parser)
+
+
+class ParseTest(unittest.TestCase):
+    def check(self, title, text, place, event="arrive", priority="normal"):
+        self.assertEqual(parser.parse(title), parser.Parsed(text, place, event, priority), title)
+
+    def test_what_gemini_saves(self):
+        self.check("Buy milk when I get home", "Buy milk", "home")
+
+    def test_places(self):
+        self.check("Top up travel card when I get to the train", "Top up travel card", "train")
+        self.check("Pack shoes when I get to the gym", "Pack shoes", "gym")
+        self.check("Email Dave when I get to work", "Email Dave", "work")
+        self.check("call mum when I arrive at the office", "Call mum", "work")
+        self.check("Feed cat when I'm home", "Feed cat", "home")
+        self.check("Feed cat when I get back home", "Feed cat", "home")
+        self.check("Print ticket when I get to the train station.", "Print ticket", "train")
+        self.check("Buy eggs when I get to Tesco", "Buy eggs", "tesco")
+
+    def test_leave(self):
+        self.check("Take the bins out when I leave home", "Take the bins out", "home", "leave")
+        self.check("Grab keys before I leave work", "Grab keys", "work", "leave")
+
+    def test_priority(self):
+        self.check("Urgent take pills when I get home", "Take pills", "home", priority="urgent")
+        self.check("Pay rent when I get home, important", "Pay rent", "home", priority="high")
+        self.check("Water plants when I get home low priority", "Water plants", "home", priority="low")
+
+    def test_prefix_stripped(self):
+        self.check("Remind me to buy milk when I get home", "Buy milk", "home")
+
+    def test_not_a_location_reminder(self):
+        for title in ("Buy milk", "Call mum tomorrow at 6", "when I get home", "Buy milk when I"):
+            self.assertIsNone(parser.parse(title), title)
+
+
+class MatchZonesTest(unittest.TestCase):
+    ZONES = {
+        "zone.home": "Home",
+        "zone.work": "Office",
+        "zone.gym": "PureGym",
+        "zone.train_central": "Train - Central",
+        "zone.westfield_station": "Westfield Station",
+        "zone.tesco": "Tesco Extra",
+    }
+
+    def test_matching(self):
+        m = parser.match_zones
+        self.assertEqual(m("home", self.ZONES), ["zone.home"])
+        self.assertEqual(m("work", self.ZONES), ["zone.work"])
+        self.assertEqual(m("gym", self.ZONES), ["zone.gym"])
+        self.assertEqual(m("train", self.ZONES), ["zone.train_central", "zone.westfield_station"])
+        self.assertEqual(m("tesco", self.ZONES), ["zone.tesco"])
+        self.assertEqual(m("aldi", self.ZONES), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
