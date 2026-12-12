@@ -42,7 +42,7 @@ _PRIORITY_WORDS = {
     "whenever": "low",
 }
 _PRIORITY_RE = re.compile(
-    r"(?:^|\s|,)(?P<word>low priority|urgently|urgent|asap|important|whenever|!!!|!!)(?=$|\s|,|[.])",
+    r"(?:^|\s|,)(?P<word>low priority|urgently|urgent|asap|important|whenever|!!!|!!)(?:\s*[:\u2013\u2014-]|(?=$|\s|,|[.]))",
     re.IGNORECASE,
 )
 

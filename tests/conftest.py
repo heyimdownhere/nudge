@@ -1,0 +1,67 @@
+"""Shared fixtures: a test Home Assistant with fake Google Tasks, zones, a person and a phone."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.setup import async_setup_component
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+class FakeWorld:
+    """Fake task list + phone. items: list of {"uid", "summary"}; sent: notifications."""
+
+    def __init__(self) -> None:
+        self.items: list[dict[str, Any]] = []
+        self.sent: list[dict[str, Any]] = []
+        self.updated: list[dict[str, Any]] = []
+
+    @property
+    def shown(self) -> list[dict[str, Any]]:
+        """Real notifications (not clear_notification commands)."""
+        return [n for n in self.sent if n.get("message") != "clear_notification"]
+
+    @property
+    def cleared(self) -> list[str]:
+        return [n["data"]["tag"] for n in self.sent if n.get("message") == "clear_notification"]
+
+
+@pytest.fixture
+async def world(hass: HomeAssistant) -> FakeWorld:
+    w = FakeWorld()
+    await async_setup_component(hass, "todo", {})
+
+    async def get_items(call: ServiceCall):
+        return {"todo.my_tasks": {"items": [dict(i, status="needs_action") for i in w.items]}}
+
+    async def update_item(call: ServiceCall):
+        w.updated.append(dict(call.data))
+        if call.data.get("status") == "completed":
+            w.items = [i for i in w.items if i["uid"] != call.data["item"]]
+
+    async def notify(call: ServiceCall):
+        w.sent.append(dict(call.data))
+
+    # Replace the real todo services with fakes standing in for Google Tasks.
+    hass.services.async_register("todo", "get_items", get_items, supports_response=SupportsResponse.ONLY)
+    hass.services.async_register("todo", "update_item", update_item)
+    hass.services.async_register("notify", "mobile_app_s25ultra", notify)
+    hass.services.async_register("notify", "mobile_app_galaxy_watch7", notify)
+
+    hass.states.async_set("todo.my_tasks", "0", {"friendly_name": "My Tasks"})
+    hass.states.async_set("zone.home", "1", {"friendly_name": "Home"})
+    hass.states.async_set("zone.gym", "0", {"friendly_name": "Gym"})
+    hass.states.async_set("zone.train_central", "0", {"friendly_name": "Train - Central"})
+    hass.states.async_set(
+        "person.sam",
+        "not_home",
+        {"friendly_name": "Sam", "device_trackers": ["device_tracker.galaxy_watch7", "device_tracker.s25ultra"]},
+    )
+    return w

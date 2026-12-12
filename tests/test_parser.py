@@ -37,6 +37,10 @@ class ParseTest(unittest.TestCase):
         self.check("Urgent take pills when I get home", "Take pills", "home", priority="urgent")
         self.check("Pay rent when I get home, important", "Pay rent", "home", priority="high")
         self.check("Water plants when I get home low priority", "Water plants", "home", priority="low")
+        # Gemini often keeps a colon or dash after the word (README: "Urgent: ...")
+        self.check("Urgent: take pills when I get home", "Take pills", "home", priority="urgent")
+        self.check("Important - pay rent when I get home", "Pay rent", "home", priority="high")
+        self.check("Important\u2014pay rent when I get home", "Pay rent", "home", priority="high")
 
     def test_prefix_stripped(self):
         self.check("Remind me to buy milk when I get home", "Buy milk", "home")

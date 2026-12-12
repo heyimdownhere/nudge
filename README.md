@@ -6,7 +6,7 @@ Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Go
 
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.1, untested on a real Home Assistant.** The parser has unit tests; the engine is a first cut.
+> **Status: 0.2, installed on a real Home Assistant; first real-phone test pending.** Parser, engine and setup are covered by tests that run inside a test Home Assistant.
 
 ## What you can say
 | You say | Nudge does |
@@ -31,13 +31,23 @@ Reminders without a place ("call mum at 6") are left to Google as usual.
 
 Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a Wear OS watch too.
 
+## Settings
+Settings → Devices & services → Nudge → **Configure**:
+- How often Normal, High and Urgent reminders repeat (0 = remind once; Low always reminds once).
+- How long the ⏰ snooze button waits.
+- If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
+
+Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
+
 ## Install
 1. Needs: Home Assistant reachable from outside your home, the Companion app on your phone with location on, and the **Google Tasks** integration set up for the list Gemini uses (usually *My Tasks*).
 2. Make zones for your places (Settings → Areas, labels & zones → Zones). Name them so they contain the word you'll say: `Work`, `Gym`, `Train - Central`, `Train - Westfield`.
 3. Install Nudge: HACS → ⋮ → Custom repositories → `https://github.com/heyimdownhere/nudge` (Integration), or copy `custom_components/nudge` into your config folder. Restart.
-4. Settings → Devices & services → Add integration → **Nudge**. Pick the task list, the person and the phone.
+4. Settings → Devices & services → Add integration → **Nudge**. Pick the task list and the person; Nudge then suggests their phone.
 
 ## Development
 ```sh
-python3 -m unittest discover tests   # parser tests, no Home Assistant needed
+pip install -r requirements_test.txt   # Python 3.14; pulls in a test Home Assistant
+python -m pytest -q                    # parser, engine and setup/options tests (*_test.py need the harness;
+                                       # test_parser.py also runs with plain unittest, as CI does)
 ```

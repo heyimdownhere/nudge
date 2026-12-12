@@ -1,0 +1,2 @@
+# Test harness: a real Home Assistant core for tests (needs Python 3.14 for current HA)
+pytest-homeassistant-custom-component

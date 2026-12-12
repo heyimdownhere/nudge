@@ -34,7 +34,7 @@ Android notification channels (fixed once created, so changes need a new channel
 Low: quiet, no repeat · Normal: short buzz, 60 min · High: double buzz, 15 min · Urgent: `alarm_stream` (rings through silent/DND), sticky, 5 min.
 
 ## Roadmap
-- **0.1** (now): parser, engine, config flow.
-- **0.2**: test on the real server; "already there" handling (say "when I get home" while home: fire now or next time?); options flow for repeat times.
+- **0.1**: parser, engine, config flow.
+- **0.2** (now): engine tests inside a test Home Assistant; options (repeat times, snooze, "already there": wait for next arrival by default, or fire now); follows renames in Google Tasks; phone picked from the person; "Urgent:" with a colon; state saved on reload. Still to do: first test on the real server and phone.
 - **0.3**: quick-add dashboard card (`milk @tesco !!`), a list of waiting reminders with their places.
 - **Later**: time windows ("only weekdays"), Bluetooth/Wi-Fi triggers (car connected), Assist intent as a second voice route, watch tile.

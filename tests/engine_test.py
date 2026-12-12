@@ -1,0 +1,166 @@
+"""The engine inside a test Home Assistant: triggers, repeats, buttons, Google-side changes."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
+
+from homeassistant.core import HomeAssistant
+
+from custom_components.nudge.const import DOMAIN
+
+DATA = {"todo_entity": "todo.my_tasks", "person": "person.sam", "notify_service": "mobile_app_s25ultra"}
+
+
+async def setup(hass: HomeAssistant, world, items=(), options=None) -> MockConfigEntry:
+    world.items = [dict(i) for i in items]
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options=options or {})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+def engine(hass, entry):
+    return hass.data[DOMAIN][entry.entry_id]
+
+
+async def move(hass: HomeAssistant, state: str) -> None:
+    old = hass.states.get("person.sam")
+    hass.states.async_set("person.sam", state, old.attributes)
+    await hass.async_block_till_done()
+
+
+async def later(hass: HomeAssistant, freezer, minutes: float) -> None:
+    freezer.tick(timedelta(minutes=minutes))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def resync(hass, entry) -> None:
+    await engine(hass, entry).async_sync()
+    await hass.async_block_till_done()
+
+
+async def test_arrive_fires_once_with_buttons(hass, world):
+    await setup(hass, world, [{"uid": "a", "summary": "Buy milk when I get to the gym"}])
+    assert world.shown == []
+    await move(hass, "Gym")
+    assert len(world.shown) == 1
+    n = world.shown[0]
+    assert n["title"] == "📍 Arrived at Gym"
+    assert n["message"] == "Buy milk"
+    assert [a["action"] for a in n["data"]["actions"]] == ["NUDGE_DONE::a", "NUDGE_SNOOZE::a"]
+    await move(hass, "not_home")
+    await move(hass, "Gym")
+    assert len(world.shown) == 1  # already firing; arriving again doesn't double up
+
+
+async def test_plain_tasks_are_ignored(hass, world):
+    entry = await setup(hass, world, [{"uid": "p", "summary": "Call mum at 6"}])
+    await move(hass, "home")
+    assert world.shown == [] and engine(hass, entry).reminders == {}
+
+
+async def test_leave(hass, world):
+    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
+    await setup(hass, world, [{"uid": "l", "summary": "Take the bins out when I leave home"}])
+    await move(hass, "not_home")
+    assert world.shown[0]["title"] == "📍 Leaving home"
+
+
+async def test_any_train_station(hass, world):
+    await setup(hass, world, [{"uid": "t", "summary": "Top up my card when I get to the station"}])
+    await move(hass, "Train - Central")
+    assert len(world.shown) == 1
+
+
+async def test_repeats_by_priority_until_done(hass, world, freezer):
+    entry = await setup(hass, world, [{"uid": "h", "summary": "Important: pay rent when I get home"}])
+    await move(hass, "home")
+    assert len(world.shown) == 1
+    await later(hass, freezer, 10)
+    assert len(world.shown) == 1
+    await later(hass, freezer, 16)
+    assert len(world.shown) == 2 and world.shown[1]["title"].endswith("reminder 2")
+    hass.bus.async_fire("mobile_app_notification_action", {"action": "NUDGE_DONE::h"})
+    await hass.async_block_till_done()
+    assert world.updated == [{"entity_id": ["todo.my_tasks"], "item": "h", "status": "completed"}] or (
+        world.updated[0]["item"] == "h" and world.updated[0]["status"] == "completed"
+    )
+    assert "nudge-h" in world.cleared
+    assert engine(hass, entry).reminders == {}
+    await later(hass, freezer, 60)
+    assert len(world.shown) == 2
+
+
+async def test_repeat_option_and_snooze(hass, world, freezer):
+    await setup(
+        hass, world, [{"uid": "n", "summary": "Water plants when I get home"}], options={"repeat_normal": 0, "snooze_minutes": 5}
+    )
+    await move(hass, "home")
+    assert world.shown[0]["data"]["actions"][1]["title"] == "⏰ 5 min"
+    await later(hass, freezer, 120)
+    assert len(world.shown) == 1  # repeat 0 = once
+    hass.bus.async_fire("mobile_app_notification_action", {"action": "NUDGE_SNOOZE::n"})
+    await hass.async_block_till_done()
+    await later(hass, freezer, 6)
+    assert len(world.shown) == 2
+
+
+async def test_completed_in_google_clears(hass, world):
+    entry = await setup(hass, world, [{"uid": "g", "summary": "Buy milk when I get home"}])
+    await move(hass, "home")
+    world.items = []
+    await resync(hass, entry)
+    assert "nudge-g" in world.cleared and engine(hass, entry).reminders == {}
+
+
+async def test_renamed_in_google(hass, world):
+    entry = await setup(hass, world, [{"uid": "r", "summary": "Buy milk when I get home"}])
+    world.items = [{"uid": "r", "summary": "Buy milk when I get to the gym"}]
+    await resync(hass, entry)
+    assert engine(hass, entry).reminders["r"]["zones"] == ["zone.gym"]
+    await move(hass, "home")
+    assert world.shown == []
+    await move(hass, "Gym")
+    assert len(world.shown) == 1
+    world.items = [{"uid": "r", "summary": "Buy milk"}]  # no place any more
+    await resync(hass, entry)
+    assert engine(hass, entry).reminders == {} and "nudge-r" in world.cleared
+
+
+async def test_unknown_place_then_zone_added(hass, world):
+    entry = await setup(hass, world, [{"uid": "u", "summary": "Get stamps when I get to the post office"}])
+    assert world.shown[0]["title"] == "Nudge: unknown place"
+    hass.states.async_set("zone.post_office", "0", {"friendly_name": "Post Office"})
+    await resync(hass, entry)
+    assert len(world.shown) == 1  # no repeat of the notice
+    await move(hass, "Post Office")
+    assert world.shown[-1]["title"] == "📍 Arrived at Post Office"
+
+
+async def test_already_there_default_waits(hass, world):
+    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
+    await setup(hass, world, [{"uid": "w", "summary": "Buy milk when I get home"}])
+    assert world.shown == []
+    await move(hass, "not_home")
+    await move(hass, "home")
+    assert len(world.shown) == 1
+
+
+async def test_already_there_now(hass, world):
+    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
+    await setup(hass, world, [{"uid": "x", "summary": "Buy milk when I get home"}], options={"already_there": "now"})
+    assert len(world.shown) == 1
+
+
+async def test_survives_restart(hass, world, freezer):
+    entry = await setup(hass, world, [{"uid": "s", "summary": "Urgent: feed Lilly when I get home"}])
+    await move(hass, "home")
+    assert world.shown[0]["data"]["channel"] == "alarm_stream" and world.shown[0]["data"]["sticky"]
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await later(hass, freezer, 6)
+    assert len(world.shown) == 2

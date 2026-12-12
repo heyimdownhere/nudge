@@ -13,10 +13,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine = NudgeEngine(hass, entry)
     await engine.async_start()
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = engine
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine: NudgeEngine = hass.data[DOMAIN].pop(entry.entry_id)
-    engine.async_stop()
+    await engine.async_stop()
     return True
