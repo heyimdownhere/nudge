@@ -331,6 +331,12 @@ class NudgePanel extends HTMLElement {
       e.preventDefault();
       this._add();
     });
+    root.querySelector(".stats").addEventListener("click", (e) => {
+      const tile = e.target.closest("[data-filter]");
+      if (!tile) return;
+      this._filter = this._filter === tile.dataset.filter ? null : tile.dataset.filter;
+      this._render();
+    });
     root.querySelector(".content").addEventListener("click", (e) => {
       const btn = e.target.closest("[data-uid]");
       if (btn) this._act(btn.dataset.uid, btn.dataset.act);
@@ -347,9 +353,9 @@ class NudgePanel extends HTMLElement {
     const listCount = d.lists.length;
     const listPlaces = new Set(d.lists.map((i) => i.place)).size;
     root.querySelector(".stats").innerHTML = `
-      ${stat(d.reminding.length, "Reminding now", "hot", "mdi:bell-ring")}
-      ${stat(d.waiting.length + d.noZone.length, "Waiting for a place", "", "mdi:map-marker-outline")}
-      ${stat(listCount, listPlaces ? `On ${listPlaces} list${listPlaces > 1 ? "s" : ""}` : "On lists", "cool", "mdi:cart-outline")}`;
+      ${stat(d.reminding.length, "Reminding now", "hot", "mdi:bell-ring", "hot", this._filter)}
+      ${stat(d.waiting.length + d.noZone.length, "Waiting", "", "mdi:map-marker-outline", "waiting", this._filter)}
+      ${stat(listCount, listPlaces ? `On ${listPlaces} list${listPlaces > 1 ? "s" : ""}` : "On lists", "cool", "mdi:cart-outline", "lists", this._filter)}`;
 
     const content = root.querySelector(".content");
     if (!d.found) {
@@ -362,22 +368,30 @@ class NudgePanel extends HTMLElement {
       return;
     }
 
+    // A tapped count tile shows only its group (tap it again for everything).
+    const show = (group) => !this._filter || this._filter === group;
+    const shown = { hot: d.reminding.length, waiting: d.waiting.length + d.noZone.length, lists: d.lists.length };
+    if (this._filter && !shown[this._filter]) {
+      const what = { hot: "Nothing is reminding you right now.", waiting: "No reminders waiting.", lists: "Your place lists are empty." };
+      content.innerHTML = empty("mdi:filter-variant-remove", what[this._filter], "Tap the highlighted box again to see everything.");
+      return;
+    }
     let html = "";
-    if (d.reminding.length) {
+    if (show("hot") && d.reminding.length) {
       html += `<h2><span class="pulse"></span>Reminding now</h2>`;
       html += d.reminding.map((r) => this._hotCard(r)).join("");
     }
-    if (d.noZone.length) {
+    if (show("waiting") && d.noZone.length) {
       html += `<h2>Needs a place</h2>`;
       html += `<div class="card warn"><div class="note"><ha-icon icon="mdi:map-search-outline"></ha-icon>
         <span>Nudge doesn't know where these places are yet. Tap <b>Pick on map</b> to show it where, or answer “Where is…?” on your phone.</span></div>
         ${groupBy(d.noZone).map(([place, rs]) => this._placeBlock(place, rs, "no-zone")).join("")}</div>`;
     }
-    if (d.waiting.length) {
+    if (show("waiting") && d.waiting.length) {
       html += `<h2>Waiting</h2>`;
       html += groupBy(d.waiting).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "waiting")}</div>`).join("");
     }
-    if (d.lists.length) {
+    if (show("lists") && d.lists.length) {
       html += `<h2>Lists</h2>`;
       html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
     }
@@ -526,8 +540,9 @@ function prio(p) {
   return "";
 }
 
-function stat(n, label, kind, icon) {
-  return `<div class="stat ${kind} ${n ? "" : "zero"}"><ha-icon icon="${icon}"></ha-icon><div class="n">${n}</div><div class="l">${esc(label)}</div></div>`;
+function stat(n, label, kind, icon, group, active) {
+  const on = active === group;
+  return `<button class="stat ${kind} ${n ? "" : "zero"} ${on ? "on" : ""}" data-filter="${group}" aria-pressed="${on}" title="${on ? "Show everything" : `Show only: ${esc(label)}`}"><ha-icon icon="${icon}"></ha-icon><div class="n">${n}</div><div class="l">${esc(label)}</div></button>`;
 }
 
 function empty(icon, head, text) {
@@ -567,6 +582,8 @@ main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
 
 .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .stat {
+  font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
+  transition: border-color .15s, box-shadow .15s, transform .1s;
   background: var(--card); border-radius: var(--radius); padding: 14px 12px 12px;
   border: 1px solid var(--line); position: relative; overflow: hidden;
 }
@@ -577,6 +594,8 @@ main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
 .stat.hot:not(.zero) .n, .stat.hot:not(.zero) ha-icon { color: #ff8a4c; }
 .stat.cool:not(.zero) .n { color: var(--nudge-green); }
 .stat.zero .n { color: var(--muted); }
+.stat:active { transform: scale(.97); }
+.stat.on { border-color: var(--nudge-green); box-shadow: 0 0 0 2px rgba(47,211,107,.35); }
 
 .add {
   margin-top: 16px; display: flex; align-items: center; gap: 8px;
