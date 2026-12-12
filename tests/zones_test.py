@@ -50,11 +50,11 @@ async def test_found_use_it(hass, world, zones, fake_openstreetmap):
     ask = world.shown[-1]
     assert ask["title"] == "📍 Where is Costco?"
     assert "Costco Wholesale, 1200 Main Street" in ask["message"] and "2.1 mi" in ask["message"]
-    assert [a["title"] for a in ask["data"]["actions"]] == ["✅ Use it", "📍 I'm here now", "🗺️ Map"]
-    # The Map button opens the map on the phone (URI: nothing comes back to HA), and the
-    # notification is sticky, so the question is still there to answer afterwards.
+    assert [a["title"] for a in ask["data"]["actions"]] == ["✅ Use it", "📍 I'm here now", "🗺️ Pick on map"]
+    # Pick on map opens the Nudge screen in the app with the map up (URI: nothing comes
+    # back to HA), and the notification is sticky, so the question is still there afterwards.
     map_btn = ask["data"]["actions"][2]
-    assert map_btn["action"] == "URI" and map_btn["uri"] == "https://www.google.com/maps/search/?api=1&query=41.950000,-87.710000"
+    assert map_btn["action"] == "URI" and map_btn["uri"] == "/nudge?pick=c"
     assert ask["data"]["sticky"] is True and ask["data"]["clickAction"] == map_btn["uri"]
     await tap(hass, "NUDGE_ZONE_USE::c")
     zone = next(s for s in hass.states.async_all("zone") if s.name == "Costco")
@@ -71,7 +71,8 @@ async def test_not_found_im_here_now_fires(hass, world, zones, fake_openstreetma
     eng = await setup(hass, world, [{"uid": "m", "summary": "Return the dish when I get to mom's house"}])
     ask = world.shown[-1]
     assert ask["title"] == "📍 Where is Mom's House?"
-    assert [a["title"] for a in ask["data"]["actions"]] == ["📍 I'm here now"]
+    assert [a["title"] for a in ask["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
+    assert ask["data"]["clickAction"] == "/nudge?pick=m"
     await move(hass, "not_home", latitude=41.8, longitude=-87.6)
     await tap(hass, "NUDGE_ZONE_HERE::m")
     zone = next(s for s in hass.states.async_all("zone") if s.name == "Mom's House")
@@ -101,13 +102,13 @@ async def test_one_question_per_place(hass, world, zones, fake_openstreetmap):
 async def test_lookup_off_or_failing(hass, world, zones, fake_openstreetmap):
     await setup(hass, world, [{"uid": "x", "summary": "Buy tea when I get to Costco"}], options={"auto_zones": False})
     assert fake_openstreetmap.queries == []
-    assert [a["title"] for a in world.shown[-1]["data"]["actions"]] == ["📍 I'm here now"]
+    assert [a["title"] for a in world.shown[-1]["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
 
 
 async def test_lookup_error_logged(hass, world, zones, fake_openstreetmap):
     fake_openstreetmap.found = TimeoutError()
     eng = await setup(hass, world, [{"uid": "x", "summary": "Buy tea when I get to Costco"}])
-    assert [a["title"] for a in world.shown[-1]["data"]["actions"]] == ["📍 I'm here now"]
+    assert [a["title"] for a in world.shown[-1]["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
     assert eng.claude.log[-1]["event"] == "zone_lookup" and eng.claude.log[-1]["error"] == "TimeoutError"
 
 

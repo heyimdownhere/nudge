@@ -14,11 +14,11 @@ from homeassistant.components import frontend, panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN
+from .const import DOMAIN, PANEL_URL
 
 _LOGGER = logging.getLogger(__name__)
 
-URL_PATH = "nudge"  # sidebar page: /nudge
+URL_PATH = PANEL_URL
 STATIC_URL = "/nudge_static"
 _STATIC_KEY = f"{DOMAIN}_static_registered"  # static paths can't be removed: register once per run
 

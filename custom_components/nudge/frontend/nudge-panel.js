@@ -47,6 +47,10 @@ class NudgePanel extends HTMLElement {
       this._lastStates = hass.states;
       this._render();
     }
+    if (!this._pickChecked) {
+      this._pickChecked = true; // first data in: a pick link from the notification can be served now
+      this._checkPickLink();
+    }
   }
 
   // -- data ---------------------------------------------------------------
@@ -350,6 +354,31 @@ class NudgePanel extends HTMLElement {
       html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
     }
     content.innerHTML = html;
+  }
+
+  // "Pick on map" on the phone's "Where is X?" notification opens /nudge?pick=<uid>:
+  // open the map for it straight away, then drop the parameter so a reload doesn't reopen it.
+  _checkPickLink() {
+    const params = new URLSearchParams(window.location.search);
+    const uid = params.get("pick");
+    if (!uid || !this._hass || this.shadowRoot.querySelector(".sheet")) return;
+    params.delete("pick");
+    const rest = params.toString();
+    history.replaceState(history.state, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    if (this._data().noZone.some((r) => r.uid === uid)) this._openMap(uid);
+    else this._toast("That place is already set, or the reminder is done.");
+  }
+
+  connectedCallback() {
+    this._onLocation = () => this._checkPickLink();
+    window.addEventListener("location-changed", this._onLocation);
+    window.addEventListener("popstate", this._onLocation);
+    this._checkPickLink();
+  }
+
+  disconnectedCallback() {
+    window.removeEventListener("location-changed", this._onLocation);
+    window.removeEventListener("popstate", this._onLocation);
   }
 
   _hotCard(r) {

@@ -40,11 +40,6 @@ class Found:
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
 
-    @property
-    def map_url(self) -> str:
-        """Opens the Google Maps app on a phone that has it, a browser otherwise."""
-        return f"https://www.google.com/maps/search/?api=1&query={self.latitude:.6f},{self.longitude:.6f}"
-
 
 def miles(meters: float) -> str:
     mi = meters / 1609.344

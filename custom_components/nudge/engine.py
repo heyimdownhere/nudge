@@ -45,6 +45,7 @@ from .const import (
     GOOGLE_TASKS_APP,
     MIN_REFRESH_SECONDS,
     PRIORITY,
+    PANEL_URL,
     RESYNC,
     TICK,
     conf_repeat,
@@ -561,18 +562,20 @@ class NudgeEngine:
         if found:
             message = (
                 f"For {tasks}. Closest match: {found.label}, {places.miles(found.distance_m)} "
-                f"from home. Save it as the \u201c{name}\u201d zone? Tap Map to check it first."
+                f"from home. Save it as the \u201c{name}\u201d zone? Or pick the spot on the map."
             )
             actions.insert(0, {"action": f"{ACTION_ZONE_USE}{uid}", "title": "✅ Use it"})
-            # A URI button opens the map on the phone itself and sends nothing back,
-            # so the question stays up to answer afterwards. Android shows 3 buttons max.
-            actions.append({"action": "URI", "title": "🗺️ Map", "uri": found.map_url})
-            data["clickAction"] = data["url"] = found.map_url
         else:
             message = (
                 f"For {tasks}: couldn't find \u201c{place}\u201d near home. "
-                f"Tap \u201cI'm here now\u201d when you're there, or add a zone named \u201c{name}\u201d."
+                f"Pick it on the map, or tap \u201cI'm here now\u201d when you're there."
             )
+        # Opens the Nudge screen in the app with the map up for this place (the guess
+        # pre-pinned). A URI button sends nothing back, so the question stays up to
+        # answer afterwards. Android shows 3 buttons max.
+        pick = f"/{PANEL_URL}?pick={uid}"
+        actions.append({"action": "URI", "title": "🗺️ Pick on map", "uri": pick})
+        data["clickAction"] = data["url"] = pick
         await self._notify({"title": f"📍 Where is {name}?", "message": message, "data": data})
 
     async def _zone_from_search(self, uid: str) -> None:

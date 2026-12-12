@@ -66,3 +66,4 @@ PRIORITY = {
     # alarm, even on silent or Do Not Disturb.
     "urgent": {"channel": "alarm_stream", "importance": "max", "repeat": 5, "vibration": "0, 800, 300, 800, 300, 800"},
 }
+PANEL_URL = "nudge"  # the Nudge screen in the sidebar: /nudge

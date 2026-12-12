@@ -102,13 +102,13 @@ Measured on a real install (Home Assistant Cloud speech-to-text): every test sen
 When a reminder names a place you have no zone for, Nudge searches **OpenStreetMap** (free) for it within 30 km of home and picks the closest match, preferring an exact name ("Costco" over "Costco Gasoline"). Your phone asks:
 
 > **📍 Where is Costco?** Closest match: Costco, 1430 South Ashland Avenue, 2.1 mi from home. Save it as the "Costco" zone?  
-> **✅ Use it** · **📍 I'm here now** · **🗺️ Map**
+> **✅ Use it** · **📍 I'm here now** · **🗺️ Pick on map**
 
 - **Use it** creates a normal Home Assistant zone there (150 m, changeable).
-- **🗺️ Map** opens the spot in Google Maps (or tap the notification itself). The question stays on your phone, so you can check the map and then tap Use it. Unanswered questions come back, silently, after a Home Assistant restart.
+- **🗺️ Pick on map** (or tap the notification itself) opens the Nudge screen in the app with a map: the closest match is already pinned, so you can check it, move the pin, or search for the right one, then Save. The question stays on your phone until a zone exists. Unanswered questions come back, silently, after a Home Assistant restart.
 - **I'm here now** saves the zone where your phone is, and reminds you straight away since you're there. This is the way for places a map can't know, like "Mom's house".
-- **Nothing found** (or the search is switched off or can't be reached): the notification offers only **I'm here now**, or you can add a zone with that name yourself.
-- **Pick on map** (on the Nudge screen, see below): search an address or shop, or just tap the map; drag the pin to fine-tune and Save. Use it when the search guessed wrong or found nothing.
+- **Nothing found** (or the search is switched off or can't be reached): the notification offers **Pick on map** and **I'm here now**, or you can add a zone with that name yourself.
+- **On the map**: search an address or shop, or just tap the map; drag the pin to fine-tune and Save. The same button is on the Nudge screen (see below).
 - **Names work, categories don't:** OpenStreetMap's search is good at names ("Costco", "Jewel-Osco", "Union Station") but rarely finds a category like "gym" or "the store". For those, use I'm here now, or name the actual place in the reminder.
 - One question per place: answering it fixes every task for that place. When another task for the same place arrives, the question is shown again listing all of them, so nothing arrives silently. If a zone with that name already exists elsewhere, the new one is called "Costco 2".
 - The zones are ordinary ones: move, resize or delete them under Settings → Areas, labels & zones → Zones.
