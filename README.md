@@ -52,7 +52,9 @@ When a reminder names a place you have no zone for, Nudge searches **OpenStreetM
 
 - **Use it** creates a normal Home Assistant zone there (150 m, changeable). Tap the notification itself to see the spot on a map first.
 - **I'm here now** saves the zone where your phone is, and reminds you straight away since you're there. This is the way for places a map can't know, like "Mom's house".
-- One question per place: answering it fixes every reminder for that place.
+- **Nothing found** (or the search is switched off or can't be reached): the notification offers only **I'm here now**, or you can add a zone with that name yourself.
+- **Names work, categories don't:** OpenStreetMap's search is good at names ("Costco", "Jewel-Osco", "Union Station") but rarely finds a category like "gym" or "the store". For those, use I'm here now, or name the actual place in the reminder.
+- One question per place: answering it fixes every reminder for that place. If a zone with that name already exists elsewhere, the new one is called "Costco 2".
 - The zones are ordinary ones: move, resize or delete them under Settings → Areas, labels & zones → Zones.
 - Every search and every zone created goes in the Nudge log (diagnostics). Settings: turn the search off, change how far it looks, and the size of new zones.
 - Privacy: the search sends the place name and a box around your home area to OpenStreetMap's Nominatim service; nothing else.
