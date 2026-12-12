@@ -2,7 +2,7 @@
 
 # Nudge
 
-**Location reminders for Home Assistant that you set by voice and that nag you until they're done.**
+**Location reminders and place to-do lists for Home Assistant, set by voice, that nag you until they're done.**
 
 Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Google Tasks. Nudge sees it, waits until you get home, then notifies your phone and watch, and keeps reminding you until you tap **Done**. Tapping Done ticks the task off in Google Tasks too.
 
@@ -15,9 +15,13 @@ Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Go
 
 ![No zone for Costco yet: Nudge finds it on OpenStreetMap and asks "Where is Costco?" with Use it or I'm here now. Either button creates a normal zone.](docs/img/where-is.svg)
 
+**3. A to-do list for a place?** Say it to Home Assistant's own assistant, and it shows up every time you arrive until it's all ticked off:
+
+![Say to Home Assistant Assist "Add batteries to my Costco list". Nudge adds Batteries at Costco to Google Tasks. Every time you arrive at Costco, one notification lists what is still open, until it is all ticked off.](docs/img/lists-voice.svg)
+
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.4, running on a real Home Assistant with Google Tasks.** Parser, engine, setup, the Claude fallback and auto zones are covered by tests that run inside a test Home Assistant.
+> **Status: 0.5, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback and auto zones are covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
 
 ## What you can say
 | You say | Nudge does |
@@ -53,6 +57,31 @@ Settings → Devices & services → Nudge → **Configure**:
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
+
+## Place to-do lists
+A task like **"Batteries at Costco"** (no "when") is an item on Costco's list. Every time you arrive at Costco you get **one** notification with everything still open there:
+
+> **🛒 At Costco: 3 on your list**  
+> • Batteries · • Paper towels · • Tea  
+> **✅ All done** · **📋 Open list**
+
+- It doesn't nag: once per arrival. It goes away when you leave, and comes back next time until everything is checked off.
+- Tick items off in Google Tasks (**📋 Open list** opens the app) and they drop off, even while the notification is up. **✅ All done** ticks off the whole list.
+- Reminders ("…**when I get to** Costco") still nag until Done; both show when you arrive.
+- Times aren't places: "Call mom at 6", "Dinner at noon" or "Look at the car" stay plain tasks.
+- A place with no zone gets the same "📍 Where is …?" question as reminders.
+
+## Voice without Gemini: Home Assistant Assist
+Gemini is unreliable with lists ("add X to my Costco list" goes to Google Keep, which Home Assistant can't read). Nudge teaches Home Assistant's own assistant these sentences. They're matched on your server, with no AI, so they're instant and exact:
+
+| Say to Assist | Nudge adds to Google Tasks | Assist answers |
+|---|---|---|
+| "Add batteries to my Costco list" / "Put tea on the gym list" | Batteries at Costco | "Added batteries to your Costco list." |
+| "Remind me to call Mike when I get to work" | Call Mike when I get to work | "OK, I'll remind you to call Mike when you get to Work." |
+| "Remind me to get batteries at Costco" | Get batteries at Costco | "Added get batteries to your Costco list." |
+| "What's on my Costco list?" | (nothing) | "On your Costco list: batteries and paper towels." |
+
+Use it from the Companion app (set it as your phone's default assistant), the Assist tile on a Wear OS watch, or a Home Assistant Voice speaker. A "remind me to …" with no place adds nothing and tells you how to say it. Everything lands in the same Google Tasks list, so the rest of Nudge works as usual. Setup: [docs/SETUP.md](docs/SETUP.md#8-voice-with-home-assistant-assist).
 
 ## Places without a zone
 

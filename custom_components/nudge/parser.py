@@ -124,3 +124,48 @@ def match_zones(place: str, zones: dict[str, str]) -> list[str]:
         if any(re.search(rf"\b{re.escape(w)}\b", hay) for w in words):
             found.append(entity_id)
     return sorted(found)
+
+
+# -- place to-do lists ---------------------------------------------------------
+# "Batteries at Costco" / "Get batteries at Costco" is an item on Costco's list:
+# shown on every arrival there until it is checked off. Reminders ("... when I get
+# to Costco") are tried first; times and verb phrases are not places.
+
+_LIST_RE = re.compile(r"^(?P<text>.+?)\s+(?:at|@)\s+(?P<place>[^\s\d][\w’'&. -]*?)\s*[.!]*$", re.IGNORECASE)
+_NOT_A_PLACE = re.compile(
+    r"^(?:the\s+)?(?:noon|midnight|night|dawn|dusk|sunrise|sunset|lunch(?:time)?|dinner(?:time)?|breakfast|bedtime|"
+    r"once|least|most|all|first|last|some\s*point|the\s+(?:end|latest|earliest|moment|same\s+time)|"
+    r"(?:this|the)\s+(?:morning|afternoon|evening|weekend|end\b.*)|"
+    r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b.*|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day\b.*|any\s*time|it|him|her|them|me|you|us|that|this)$",
+    re.IGNORECASE,
+)
+# "look at the car", "good at math": the words before "at" make it not a place.
+_VERB_BEFORE_AT = re.compile(
+    r"\b(?:look|looking|stare|glance|point|aim|yell|shout|laugh|smile|throw|shoot|work on|good|bad|better|best|"
+    r"great|terrible|arrive|arriving|be|get back|start|starting|finish|end|ends|leave|leaving|wake|wake up)$",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class ListItem:
+    text: str  # "Batteries", "Get batteries"
+    place: str  # canonical, as for reminders
+
+
+def parse_list_item(title: str) -> ListItem | None:
+    """ "Batteries at Costco" -> ListItem("Batteries", "costco"); None if it isn't one."""
+    title = " ".join(title.split())
+    if parse(title) is not None:
+        return None  # a reminder ("when I get to ...") wins
+    m = _LIST_RE.match(title)
+    if not m:
+        return None
+    text, place = m.group("text").strip(" ,"), m.group("place").strip()
+    if _NOT_A_PLACE.match(place) or _VERB_BEFORE_AT.search(text) or re.search(r"\d", place):
+        return None
+    text = re.sub(r"^(?:remind me to|remind me|reminder to|add)\s+", "", text, flags=re.IGNORECASE)
+    if not text:
+        return None
+    return ListItem(text=text[0].upper() + text[1:], place=canonical_place(place))

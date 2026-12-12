@@ -52,7 +52,13 @@ class NudgeRemindersSensor(SensorEntity):
                     "place": rem["place"],
                     "when": rem["event"],  # arrive / leave
                     "priority": rem["priority"],
-                    "status": "reminding" if rem["state"] == "firing" else ("no zone" if not rem["zones"] else "waiting"),
+                    "status": (
+                        "no zone" if not rem["zones"]
+                        else "on list" if rem.get("kind") == "list"
+                        else "reminding" if rem["state"] == "firing"
+                        else "waiting"
+                    ),
+                    "kind": rem.get("kind", "reminder"),
                     "times_reminded": rem["count"],
                 }
             )

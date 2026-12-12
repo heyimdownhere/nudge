@@ -33,6 +33,8 @@ def conf_repeat(priority: str) -> str:
 
 ACTION_DONE = "NUDGE_DONE::"
 ACTION_SNOOZE = "NUDGE_SNOOZE::"
+ACTION_LIST_DONE = "NUDGE_LIST_DONE::"  # tick off everything on a place's list
+GOOGLE_TASKS_APP = "app://com.google.android.apps.tasks"  # Companion app: open an app by package
 ACTION_ZONE_USE = "NUDGE_ZONE_USE::"  # use the place found on OpenStreetMap
 ACTION_ZONE_HERE = "NUDGE_ZONE_HERE::"  # save where the person is now
 

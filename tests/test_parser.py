@@ -102,3 +102,26 @@ class MatchZonesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ListItemTest(unittest.TestCase):
+    def item(self, title):
+        r = parser.parse_list_item(title)
+        return (r.text, r.place) if r else None
+
+    def test_items(self):
+        self.assertEqual(self.item("Batteries at Costco"), ("Batteries", "costco"))
+        self.assertEqual(self.item("Get batteries at Costco"), ("Get batteries", "costco"))  # what Gemini saves
+        self.assertEqual(self.item("Paper towels at the store"), ("Paper towels", "store"))
+        self.assertEqual(self.item("Print the report at work"), ("Print the report", "work"))
+        self.assertEqual(self.item("Return the dish at Mom's house"), ("Return the dish", "mom's house"))
+        self.assertEqual(self.item("Pick up the package @ the post office"), ("Pick up the package", "post office"))
+
+    def test_not_items(self):
+        for title in (
+            "Call mom at 6", "Meeting at 3:30", "Dinner at noon", "Call Mike at lunch", "Pay rent at the end of the month",
+            "Look at the car", "Get better at chess", "Check the oven at once", "Call at night", "Run at least 2 miles",
+            "Batteries when I get to Costco",  # a reminder, not a list item
+            "Renew passport", "Gym at five", "Dentist at Tuesday 3pm",
+        ):
+            self.assertIsNone(parser.parse_list_item(title), title)

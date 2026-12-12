@@ -124,6 +124,26 @@ Gemini rewords what you say ("Test Nudge when leaving home", "Buy batteries when
 Costco"); Nudge is built for that. Its reply that Google Tasks "doesn't support
 location-based alerts" can be ignored: that's the part Nudge does.
 
+
+## 8. Voice with Home Assistant Assist
+Gemini is fine for "remind me to … when I get to …", but its lists go to Google Keep,
+which Home Assistant can't read. Nudge teaches Home Assistant's own assistant (Assist)
+the sentences instead (README, *Voice without Gemini*). No setup in Nudge: it's on as
+soon as Nudge is installed. To talk to Assist:
+
+- **Phone:** Android Settings → Apps → **Default apps** → **Digital assistant app** →
+  **Home Assistant**. Long-pressing the power or home button now opens Assist instead
+  of Gemini. Tap the mic and say *"Add batteries to my Costco list"*.
+- **Watch:** add the **Assist** tile from the Home Assistant Wear OS app.
+- **Home Assistant Voice speakers:** just say the wake word, then the sentence.
+
+Speech to text runs on your Assist pipeline (Settings → Voice assistants), e.g. Home
+Assistant Cloud. Tested on a real install: the audio *"Add batteries to my Costco
+list"* came back word for word, and the sentence is matched locally.
+
+**Check it without a phone:** Settings → Voice assistants → ⋮ → *Try it* (or
+Developer tools → Actions → `conversation.process`) with *what's on my Costco list*.
+
 ---
 
 ## Troubleshooting
@@ -133,6 +153,8 @@ location-based alerts" can be ignored: that's the part Nudge does.
 | *Access blocked: … has not completed the Google verification process* (403) | The Google app is still in Testing | 1c step 5: **Publish app** (fill in the Branding links first) |
 | Blank page after signing in to Google | Sign-in done in the Companion app, or my.home-assistant.io set to `homeassistant.local` | Use Chrome; set the address to your HA's IP (1e step 5) |
 | A spoken reminder doesn't show up | Not fetched yet | Wait 30 seconds; it's also fetched each time you arrive or leave |
+| "Add X to my Costco list" ends up in Google Keep, or Gemini refuses | Gemini sends lists to Keep | Say it to Assist instead (step 8), or say "remind me to get X at Costco" to Gemini |
+| Assist says "not aware of any device called …" | Nudge isn't loaded, or the sentence was worded differently | Check Nudge is loaded; use the sentences in the README table |
 | Reminder shows "no zone" | No zone matches the place | Answer the "📍 Where is …?" notification, or add a zone with that word in its name |
 | Gemini says it can't do location reminders | Gemini doesn't know about Nudge | Ignore it; check the task was saved |
 | A plain task became a reminder, or the other way round | Unusual wording | Rename the task in Google Tasks; with a Claude key, check the log |
