@@ -90,11 +90,15 @@ content: >
 ```
 
 ## Install
-1. Needs: Home Assistant reachable from outside your home, the Companion app on your phone with location on, and the **Google Tasks** integration set up for the list Gemini uses (usually *My Tasks*).
-   Home Assistant only fetches Google Tasks every 30 minutes, so Nudge asks it to fetch the one chosen list every 30 seconds (changeable; 30 s is the minimum) and whenever you arrive or leave somewhere. That is about 2,880 Google API calls a day; the free Tasks API allows 50,000.
-2. Make zones for your places (Settings → Areas, labels & zones → Zones). Name them so they contain the word you'll say: `Work`, `Gym`, `Train - Central`, `Train - Westfield`.
-3. Install Nudge: HACS → ⋮ → Custom repositories → `https://github.com/heyimdownhere/nudge` (Integration), or copy `custom_components/nudge` into your config folder. Restart.
-4. Settings → Devices & services → Add integration → **Nudge**. Pick the task list and the person; Nudge then suggests their phone.
+**Full step-by-step guide, including the Google part and the snags to avoid: [docs/SETUP.md](docs/SETUP.md).** In short:
+
+1. **Google Tasks in Home Assistant:** a free Google Cloud project with the Tasks API, a *published* sign-in screen and a web client, then the Google Tasks integration (do the sign-in in a browser, not the Companion app).
+2. **Install Nudge:** HACS → ⋮ → Custom repositories → `https://github.com/heyimdownhere/nudge` (Integration), or copy `custom_components/nudge` into your config folder. Restart.
+3. **Add it:** Settings → Devices & services → Add integration → **Nudge**. Pick the task list (usually *My Tasks*) and the person; Nudge suggests their phone.
+4. **Optional:** zones (or let Nudge create them), settings, and an Anthropic API key for the Claude fallback.
+5. **Try it:** *"Hey Google, remind me to test Nudge when I leave home"*, then leave.
+
+Home Assistant only fetches Google Tasks every 30 minutes, so Nudge asks it to fetch the chosen list every 30 seconds (the minimum; changeable) and whenever you arrive or leave somewhere: about 2,880 Google API calls a day, inside the free 50,000.
 
 ## Development
 ```sh
