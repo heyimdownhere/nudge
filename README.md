@@ -108,6 +108,7 @@ When a reminder names a place you have no zone for, Nudge searches **OpenStreetM
 - **🗺️ Map** opens the spot in Google Maps (or tap the notification itself). The question stays on your phone, so you can check the map and then tap Use it. Unanswered questions come back, silently, after a Home Assistant restart.
 - **I'm here now** saves the zone where your phone is, and reminds you straight away since you're there. This is the way for places a map can't know, like "Mom's house".
 - **Nothing found** (or the search is switched off or can't be reached): the notification offers only **I'm here now**, or you can add a zone with that name yourself.
+- **Pick on map** (on the Nudge screen, see below): search an address or shop, or just tap the map; drag the pin to fine-tune and Save. Use it when the search guessed wrong or found nothing.
 - **Names work, categories don't:** OpenStreetMap's search is good at names ("Costco", "Jewel-Osco", "Union Station") but rarely finds a category like "gym" or "the store". For those, use I'm here now, or name the actual place in the reminder.
 - One question per place: answering it fixes every task for that place. When another task for the same place arrives, the question is shown again listing all of them, so nothing arrives silently. If a zone with that name already exists elsewhere, the new one is called "Costco 2".
 - The zones are ordinary ones: move, resize or delete them under Settings → Areas, labels & zones → Zones.
@@ -127,6 +128,16 @@ Every error or warning goes three places, so nothing fails silently:
 - **Home Assistant's log**, as a warning: at most once an hour per kind of problem, with a count of repeats, so it can't flood the log.
 - **Nudge's log**: Download diagnostics has every problem and when it was resolved; the sensor's `problems` attribute shows the last 5.
 - **Your phone**, for problems that change what you see: a zone that couldn't be created, the task list unreadable for 10 minutes, the Claude key rejected, voice sentences unavailable. Once per problem; the notification clears itself when the problem is resolved.
+
+## The Nudge screen
+Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no setup needed:
+
+- **Reminding now** at the top, with **Done** and **Snooze** buttons (they also clear the phone notification).
+- **Needs a place**: reminders for places without a zone, with **Pick on map** (the OpenStreetMap guess is pre-pinned when there is one; the zone size from Nudge's settings is drawn around the pin).
+- **Waiting**, grouped by place (Home first), showing arrive or leave; and your **place lists** (Costco, Hy-Vee, ...). Tap a circle to tick one off.
+- **Quick add**: type it as you would say it ("Buy milk when I get home", "Batteries at Costco"); it goes into your task list, and Nudge reads it from there like any other task.
+
+It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below. The map uses OpenStreetMap tiles and search from your browser; Leaflet (BSD-2) ships inside the integration.
 
 ## Dashboard
 Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:

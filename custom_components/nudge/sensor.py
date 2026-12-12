@@ -45,9 +45,10 @@ class NudgeRemindersSensor(SensorEntity):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         items = []
-        for rem in self._engine.reminders.values():
+        for uid, rem in self._engine.reminders.items():
             items.append(
                 {
+                    "uid": uid,
                     "text": rem["text"],
                     "place": rem["place"],
                     "when": rem["event"],  # arrive / leave
@@ -60,6 +61,8 @@ class NudgeRemindersSensor(SensorEntity):
                     ),
                     "kind": rem.get("kind", "reminder"),
                     "times_reminded": rem["count"],
+                    "next_at": rem["next_at"],
+                    "suggestion": rem.get("suggestion"),  # OpenStreetMap guess for a place with no zone
                 }
             )
         # Reminding first, then the rest by text
@@ -71,6 +74,9 @@ class NudgeRemindersSensor(SensorEntity):
         ]
         return {
             "reminders": items,
+            "todo_entity": self._engine.todo,
+            "snooze_minutes": int(self._engine.snooze.total_seconds() // 60),
+            "zone_radius_m": self._engine.zone_radius,
             "reminding": sum(i["status"] == "reminding" for i in items),
             "claude_fallback": "on" if claude.enabled else "off",
             "claude_calls_today": claude.today.get("calls", 0) if claude.today.get("date") else 0,

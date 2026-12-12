@@ -74,5 +74,45 @@
         "name": "Reminders"
       }
     }
+  },
+  "services": {
+    "done": {
+      "name": "Mark done",
+      "description": "Ticks a reminder off: clears it from the phone and completes the task in the list.",
+      "fields": {
+        "uid": {
+          "name": "Reminder id",
+          "description": "The uid from the reminders sensor."
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze",
+      "description": "Reminds again after the snooze time from Nudge options.",
+      "fields": {
+        "uid": {
+          "name": "Reminder id",
+          "description": "The uid from the reminders sensor."
+        }
+      }
+    },
+    "set_place": {
+      "name": "Set place",
+      "description": "Saves a spot as the zone for a reminder whose place Nudge could not find (zone size from Nudge options).",
+      "fields": {
+        "uid": {
+          "name": "Reminder id",
+          "description": "The uid from the reminders sensor."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Where the place is."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Where the place is."
+        }
+      }
+    }
   }
 }

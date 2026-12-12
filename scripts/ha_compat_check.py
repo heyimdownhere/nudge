@@ -51,5 +51,13 @@ from homeassistant.helpers.httpx_client import get_async_client
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util.location import distance
 check("helpers: redact, httpx client, aiohttp session, distance", True)
+# panel.py: the sidebar screen
+import homeassistant.components.panel_custom as pc
+import homeassistant.components.frontend as fe
+from homeassistant.components.http import StaticPathConfig
+psig = inspect.signature(pc.async_register_panel).parameters
+check("panel_custom.async_register_panel(frontend_url_path, webcomponent_name, sidebar_title, sidebar_icon, module_url, require_admin)", all(k in psig for k in ("frontend_url_path", "webcomponent_name", "sidebar_title", "sidebar_icon", "module_url", "require_admin")))
+check("frontend.DATA_PANELS + async_remove_panel", hasattr(fe, "DATA_PANELS") and hasattr(fe, "async_remove_panel"))
+check("http StaticPathConfig(url_path, path, cache_headers)", all(k in inspect.signature(StaticPathConfig).parameters for k in ("url_path", "path", "cache_headers")))
 print("ALL OK" if ok else "SOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

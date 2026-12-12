@@ -79,7 +79,7 @@ type **Integration** → download **Nudge** → restart Home Assistant.
    The watch gets the notifications through the phone.
 
 Nudge also creates a sensor, e.g. `sensor.nudge_<person>_reminders`, listing open
-reminders (see the README for a dashboard card).
+reminders, and a **Nudge** page in the sidebar showing them all (Done, Snooze, Pick on map, quick add).
 
 ## 4. Zones (optional)
 Nudge matches the place you say against your zones' names: "work" finds a zone called

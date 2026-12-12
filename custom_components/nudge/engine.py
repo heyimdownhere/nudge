@@ -362,15 +362,23 @@ class NudgeEngine:
         elif action.startswith(ACTION_ZONE_HERE):
             self.hass.async_create_task(self._zone_here(action.removeprefix(ACTION_ZONE_HERE)))
         elif action.startswith(ACTION_SNOOZE):
-            rem = self.reminders.get(action.removeprefix(ACTION_SNOOZE))
-            if rem:
-                rem["state"] = FIRING
-                rem["next_at"] = (dt_util.utcnow() + self.snooze).isoformat()
-                self._save()
+            self.hass.async_create_task(self.async_snooze(action.removeprefix(ACTION_SNOOZE)))
 
-    async def async_done(self, uid: str) -> None:
+    async def async_snooze(self, uid: str) -> bool:
+        """Remind again after the snooze time (and take it off the phone till then). False if unknown."""
+        rem = self.reminders.get(uid)
+        if not rem:
+            return False
+        rem["state"] = FIRING
+        rem["next_at"] = (dt_util.utcnow() + self.snooze).isoformat()
+        self._save()
+        await self._clear(uid)
+        return True
+
+    async def async_done(self, uid: str) -> bool:
+        """Tick a reminder off here, on the phone and in the task list. False if unknown."""
         if uid not in self.reminders:
-            return
+            return False
         await self._clear(uid)
         del self.reminders[uid]
         self._save()
@@ -381,6 +389,7 @@ class NudgeEngine:
             target={"entity_id": self.todo},
             blocking=False,
         )
+        return True
 
     # -- notifications ---------------------------------------------------
 
@@ -572,6 +581,13 @@ class NudgeEngine:
             return
         s = rem["suggestion"]
         await self._make_zone(uid, s["latitude"], s["longitude"], how=f"OpenStreetMap: {s['label']}")
+
+    async def async_set_place(self, uid: str, lat: float, lon: float) -> bool:
+        """A spot picked on the Nudge screen's map: save it as the zone for this reminder's place."""
+        if uid not in self.reminders:
+            return False
+        await self._make_zone(uid, lat, lon, how="the spot picked on the map")
+        return True
 
     async def _zone_here(self, uid: str) -> None:
         rem = self.reminders.get(uid)

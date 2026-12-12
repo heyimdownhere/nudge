@@ -1,0 +1,657 @@
+// Nudge: the sidebar screen. A plain web component (no build step, no imports):
+// Home Assistant sets `hass` on every state change, we redraw the list from the
+// Nudge reminders sensor(s), and act through nudge.done / nudge.snooze / todo.add_item.
+
+const ICON_HOME = "mdi:home-variant";
+const ICON_PLACE = "mdi:map-marker";
+const EXAMPLES = [
+  "Buy milk when I get home",
+  "Batteries at Costco",
+  "Take the bins out when I leave work",
+  "Urgent: call the vet when I get home",
+];
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const title = (place) => (place === "home" ? "Home" : String(place || "").replace(/\b\w/g, (c) => c.toUpperCase()));
+
+function minutesUntil(iso) {
+  if (!iso) return null;
+  const m = Math.round((new Date(iso) - Date.now()) / 60000);
+  return Number.isFinite(m) ? m : null;
+}
+
+class NudgePanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._busy = new Set(); // uids with a tap in flight: drawn faded, buttons off
+    this._gone = new Set(); // uids ticked off here: hidden until the sensor drops them
+    this._lastStates = null;
+  }
+
+  set narrow(v) {
+    this._narrow = v;
+    if (this._menu) this._menu.narrow = v;
+  }
+
+  set panel(v) {
+    this._panel = v;
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._built) this._build();
+    if (this._menu) this._menu.hass = hass;
+    if (hass.states !== this._lastStates) {
+      this._lastStates = hass.states;
+      this._render();
+    }
+  }
+
+  // -- data ---------------------------------------------------------------
+
+  _sensors() {
+    const hass = this._hass;
+    const ids = Object.keys(hass.states).filter((id) => {
+      if (!id.startsWith("sensor.")) return false;
+      const reg = hass.entities && hass.entities[id];
+      if (reg) return reg.platform === "nudge";
+      return Array.isArray(hass.states[id].attributes.reminders); // registry not loaded yet
+    });
+    return ids.map((id) => hass.states[id]);
+  }
+
+  _data() {
+    const sensors = this._sensors();
+    const items = [];
+    for (const s of sensors) {
+      for (const r of s.attributes.reminders || []) {
+        if (r.uid && this._gone.has(r.uid)) continue;
+        items.push({ ...r, todo: s.attributes.todo_entity, snooze: s.attributes.snooze_minutes || 15 });
+      }
+    }
+    const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
+    return {
+      found: sensors.length > 0,
+      todo,
+      reminding: items.filter((i) => i.status === "reminding"),
+      noZone: items.filter((i) => i.status === "no zone"),
+      waiting: items.filter((i) => i.status === "waiting"),
+      lists: items.filter((i) => i.status === "on list"),
+    };
+  }
+
+  // -- actions ------------------------------------------------------------
+
+  async _act(uid, service) {
+    if (!uid || this._busy.has(uid)) return;
+    if (service === "map") return this._openMap(uid);
+    this._busy.add(uid);
+    this._render();
+    try {
+      await this._hass.callService("nudge", service, { uid });
+      if (service === "done") this._gone.add(uid);
+    } catch (err) {
+      this._toast(`Couldn't ${service === "done" ? "tick that off" : "snooze that"}: ${err.message || err}`);
+    } finally {
+      this._busy.delete(uid);
+      this._render();
+    }
+  }
+
+  async _add() {
+    const input = this._input;
+    const text = input.value.trim();
+    const todo = this._data().todo;
+    if (!text || !todo) return;
+    this._addBtn.disabled = true;
+    try {
+      await this._hass.callService("todo", "add_item", { item: text }, { entity_id: todo });
+      input.value = "";
+      this._hint(`Added. Nudge will pick it up in a few seconds.`, "ok");
+    } catch (err) {
+      this._hint(`Couldn't add it: ${err.message || err}`, "bad");
+    } finally {
+      this._addBtn.disabled = false;
+    }
+  }
+
+  _hint(text, kind) {
+    this._hintEl.textContent = text;
+    this._hintEl.className = `hint ${kind || ""}`;
+    clearTimeout(this._hintTimer);
+    if (kind) this._hintTimer = setTimeout(() => this._hint(this._defaultHint), 6000);
+  }
+
+  // -- pick on map ----------------------------------------------------------
+  // For a place Nudge couldn't find: tap (or search) to drop a pin, Save makes the zone
+  // through nudge.set_place, the same code the phone's "Use it" button runs.
+
+  async _openMap(uid) {
+    const r = this._data().noZone.find((i) => i.uid === uid);
+    if (!r) return;
+    let L;
+    try {
+      L = await loadLeaflet();
+    } catch (err) {
+      this._toast(`Couldn't load the map: ${err.message || err}`);
+      return;
+    }
+    const cfg = this._hass.config || {};
+    const home = [cfg.latitude || 0, cfg.longitude || 0];
+    const guess = r.suggestion && r.suggestion.latitude != null ? [r.suggestion.latitude, r.suggestion.longitude] : null;
+    const radius = this._sensors()[0]?.attributes.zone_radius_m || 150;
+
+    const sheet = document.createElement("div");
+    sheet.className = "sheet";
+    sheet.innerHTML = `
+      <div class="sheet-box" role="dialog" aria-label="Pick ${esc(title(r.place))} on the map">
+        <div class="sheet-head">
+          <div><div class="sheet-title">Where is ${esc(title(r.place))}?</div>
+            <div class="sheet-sub">Tap the map to drop the pin, drag it to fine-tune.</div></div>
+          <button class="x" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+        <form class="search" autocomplete="off">
+          <ha-icon icon="mdi:magnify"></ha-icon>
+          <input type="search" enterkeyhint="search" placeholder="Search an address or shop" value="${esc(title(r.place))}">
+        </form>
+        <div class="results"></div>
+        <div class="map"></div>
+        <div class="sheet-foot">
+          <div class="picked">${guess ? `Pin on OpenStreetMap's guess: ${esc(r.suggestion.label || "")}` : "No pin yet"}</div>
+          <button class="save" disabled><ha-icon icon="mdi:map-marker-check"></ha-icon>Save place</button>
+        </div>
+      </div>`;
+    this.shadowRoot.appendChild(sheet);
+    const $ = (s) => sheet.querySelector(s);
+    const map = L.map($(".map"), { zoomControl: true, attributionControl: true }).setView(guess || home, guess ? 16 : 13);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
+    }).addTo(map);
+    L.circleMarker(home, { radius: 6, color: "#fff", weight: 2, fillColor: "#2fd36b", fillOpacity: 1 }).addTo(map).bindTooltip("Home");
+
+    let pin = null;
+    let ring = null;
+    const save = $(".save");
+    const place = (latlng, label) => {
+      if (!pin) {
+        pin = L.marker(latlng, { draggable: true, icon: pinIcon(L) }).addTo(map);
+        ring = L.circle(latlng, { radius, color: "#2fd36b", weight: 2, fillOpacity: 0.12 }).addTo(map);
+        pin.on("drag", () => ring.setLatLng(pin.getLatLng()));
+        pin.on("dragend", () => ($(".picked").textContent = coords(pin.getLatLng())));
+      } else {
+        pin.setLatLng(latlng);
+        ring.setLatLng(latlng);
+      }
+      $(".picked").textContent = label || coords(pin.getLatLng());
+      save.disabled = false;
+    };
+    if (guess) place(guess, `OpenStreetMap's guess: ${r.suggestion.label || coords({ lat: guess[0], lng: guess[1] })}`);
+    map.on("click", (e) => place(e.latlng));
+    setTimeout(() => map.invalidateSize(), 60); // sized after the sheet is on screen
+
+    const close = () => {
+      map.remove();
+      sheet.remove();
+    };
+    $(".x").addEventListener("click", close);
+    sheet.addEventListener("click", (e) => e.target === sheet && close());
+
+    $(".search").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const q = $(".search input").value.trim();
+      if (!q) return;
+      const box = $(".results");
+      box.innerHTML = `<div class="res muted">Searching…</div>`;
+      try {
+        // OpenStreetMap search, nearest to home first (same source as Nudge's own lookup)
+        const d = 0.6; // ~65 km box to prefer nearby results; not a hard limit
+        const url =
+          `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}` +
+          `&viewbox=${home[1] - d},${home[0] + d},${home[1] + d},${home[0] - d}`;
+        const hits = await (await fetch(url, { headers: { Accept: "application/json" } })).json();
+        if (!hits.length) {
+          box.innerHTML = `<div class="res muted">Nothing found. Try the street, or tap the map.</div>`;
+          return;
+        }
+        box.innerHTML = hits
+          .map((h, i) => `<button class="res" data-i="${i}"><ha-icon icon="mdi:map-marker-outline"></ha-icon><span>${esc(h.display_name)}</span></button>`)
+          .join("");
+        box.querySelectorAll("[data-i]").forEach((b) =>
+          b.addEventListener("click", () => {
+            const h = hits[+b.dataset.i];
+            const ll = [+h.lat, +h.lon];
+            map.setView(ll, 17);
+            place(ll, h.display_name);
+            box.innerHTML = "";
+          })
+        );
+      } catch (err) {
+        box.innerHTML = `<div class="res muted">Search failed (${esc(err.message || err)}). Tap the map instead.</div>`;
+      }
+    });
+
+    save.addEventListener("click", async () => {
+      if (!pin) return;
+      const { lat, lng } = pin.getLatLng();
+      save.disabled = true;
+      save.lastChild.textContent = "Saving…";
+      try {
+        await this._hass.callService("nudge", "set_place", { uid, latitude: +lat.toFixed(6), longitude: +lng.toFixed(6) });
+        this._toast(`Saved the ${title(r.place)} zone. Its reminders will now fire there.`);
+        close();
+      } catch (err) {
+        save.disabled = false;
+        save.lastChild.textContent = "Save place";
+        this._toast(`Couldn't save the place: ${err.message || err}`);
+      }
+    });
+  }
+
+  _addLeafletCss() {
+    if (leafletCss && !this.shadowRoot.querySelector("style.leaflet")) {
+      const st = document.createElement("style");
+      st.className = "leaflet";
+      st.textContent = leafletCss;
+      this.shadowRoot.prepend(st);
+    }
+  }
+
+  _toast(message) {
+    this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
+  }
+
+  // -- drawing --------------------------------------------------------------
+
+  _build() {
+    this._built = true;
+    this._defaultHint = "Say it the way you'd tell Gemini. A place on its own makes a list item.";
+    this.shadowRoot.innerHTML = `
+      <style>${STYLE}</style>
+      <div class="toolbar">
+        <span class="menu"></span>
+        <div class="brand"><span class="logo"><ha-icon icon="mdi:map-marker-radius"></ha-icon></span>Nudge</div>
+      </div>
+      <main>
+        <section class="stats"></section>
+        <form class="add" autocomplete="off">
+          <ha-icon icon="mdi:plus-circle-outline"></ha-icon>
+          <input type="text" enterkeyhint="done" placeholder="${esc(EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)])}" aria-label="New reminder">
+          <button type="submit">Add</button>
+        </form>
+        <div class="hint"></div>
+        <div class="content"></div>
+      </main>`;
+    const root = this.shadowRoot;
+    // The sidebar button (only shown on phones), from Home Assistant's own frontend.
+    if (customElements.get("ha-menu-button")) {
+      this._menu = document.createElement("ha-menu-button");
+      this._menu.narrow = this._narrow;
+      root.querySelector(".menu").appendChild(this._menu);
+    }
+    this._input = root.querySelector("input");
+    this._addBtn = root.querySelector(".add button");
+    this._hintEl = root.querySelector(".hint");
+    this._hint(this._defaultHint);
+    root.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      this._add();
+    });
+    root.querySelector(".content").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-uid]");
+      if (btn) this._act(btn.dataset.uid, btn.dataset.act);
+    });
+  }
+
+  _render() {
+    if (!this._built || !this._hass) return;
+    const d = this._data();
+    const root = this.shadowRoot;
+    root.querySelector(".add").hidden = !d.todo;
+    this._hintEl.hidden = !d.todo;
+
+    const listCount = d.lists.length;
+    const listPlaces = new Set(d.lists.map((i) => i.place)).size;
+    root.querySelector(".stats").innerHTML = `
+      ${stat(d.reminding.length, "Reminding now", "hot", "mdi:bell-ring")}
+      ${stat(d.waiting.length + d.noZone.length, "Waiting for a place", "", "mdi:map-marker-outline")}
+      ${stat(listCount, listPlaces ? `On ${listPlaces} list${listPlaces > 1 ? "s" : ""}` : "On lists", "cool", "mdi:cart-outline")}`;
+
+    const content = root.querySelector(".content");
+    if (!d.found) {
+      content.innerHTML = empty("mdi:map-marker-question", "Nudge isn't running", "Add the Nudge integration in Settings → Devices & services.");
+      return;
+    }
+    const total = d.reminding.length + d.noZone.length + d.waiting.length + d.lists.length;
+    if (!total) {
+      content.innerHTML = empty("mdi:check-circle-outline", "All clear", "Nothing to nag you about. Add one above or ask Assist.");
+      return;
+    }
+
+    let html = "";
+    if (d.reminding.length) {
+      html += `<h2><span class="pulse"></span>Reminding now</h2>`;
+      html += d.reminding.map((r) => this._hotCard(r)).join("");
+    }
+    if (d.noZone.length) {
+      html += `<h2>Needs a place</h2>`;
+      html += `<div class="card warn"><div class="note"><ha-icon icon="mdi:map-search-outline"></ha-icon>
+        <span>Nudge doesn't know where these places are yet. Tap <b>Pick on map</b> to show it where, or answer “Where is…?” on your phone.</span></div>
+        ${groupBy(d.noZone).map(([place, rs]) => this._placeBlock(place, rs, "no-zone")).join("")}</div>`;
+    }
+    if (d.waiting.length) {
+      html += `<h2>Waiting</h2>`;
+      html += groupBy(d.waiting).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "waiting")}</div>`).join("");
+    }
+    if (d.lists.length) {
+      html += `<h2>Lists</h2>`;
+      html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
+    }
+    content.innerHTML = html;
+  }
+
+  _hotCard(r) {
+    const busy = this._busy.has(r.uid);
+    const where = r.when === "leave" ? "Leaving" : "At";
+    const next = minutesUntil(r.next_at);
+    const bits = [
+      `${where} ${esc(title(r.place))}`,
+      r.times_reminded > 1 ? `reminded ${r.times_reminded}×` : r.times_reminded === 1 ? "reminded once" : "",
+      next !== null && next > 0 ? `again in ${next} min` : "",
+    ].filter(Boolean);
+    return `
+      <div class="card hot ${busy ? "busy" : ""} ${esc(r.priority)}">
+        <div class="hot-text">${prio(r.priority)}${esc(r.text)}</div>
+        <div class="meta">${bits.join(" · ")}</div>
+        <div class="actions">
+          <button class="done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon>Done</button>
+          <button class="ghost" data-uid="${esc(r.uid)}" data-act="snooze" ${busy ? "disabled" : ""}><ha-icon icon="mdi:alarm-snooze"></ha-icon>${esc(r.snooze)} min</button>
+        </div>
+      </div>`;
+  }
+
+  _placeBlock(place, rs, kind) {
+    const icon = place === "home" ? ICON_HOME : kind === "list" ? "mdi:cart-outline" : ICON_PLACE;
+    const rows = rs
+      .map((r) => {
+        const busy = this._busy.has(r.uid);
+        const trigger =
+          kind !== "waiting" ? "" : `<span class="when ${r.when}"><ha-icon icon="${r.when === "leave" ? "mdi:logout" : "mdi:login"}"></ha-icon>${r.when === "leave" ? "on leaving" : "on arrival"}</span>`;
+        return `
+          <div class="row ${busy ? "busy" : ""}">
+            <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
+            <div class="row-text">${prio(r.priority)}${esc(r.text)}</div>
+            ${trigger}
+          </div>`;
+      })
+      .join("");
+    return `
+      <div class="place">
+        <div class="place-head"><span class="place-icon ${kind}"><ha-icon icon="${icon}"></ha-icon></span>
+          <span class="place-name">${esc(title(place))}</span>
+          ${kind === "no-zone"
+            ? `<button class="pick" data-uid="${esc(rs[0].uid)}" data-act="map"><ha-icon icon="mdi:map-marker-plus-outline"></ha-icon>Pick on map</button>`
+            : `<span class="count">${rs.length}</span>`}</div>
+        ${rows}
+      </div>`;
+  }
+}
+
+const coords = (ll) => `Pin at ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
+
+// Leaflet ships inside the integration (frontend/leaflet, BSD-2): no CDN needed.
+// Its CSS has to live inside our shadow root, so it is fetched once as text.
+let leafletPromise = null;
+let leafletCss = "";
+function loadLeaflet() {
+  if (!leafletPromise) {
+    const base = new URL("leaflet/", import.meta.url);
+    leafletPromise = (async () => {
+      leafletCss = await (await fetch(new URL("leaflet.css", base))).text();
+      if (!window.L || !window.L.map) {
+        await new Promise((ok, fail) => {
+          const s = document.createElement("script");
+          s.src = new URL("leaflet.js", base).href;
+          s.onload = ok;
+          s.onerror = () => fail(new Error("leaflet.js didn't load"));
+          document.head.appendChild(s);
+        });
+      }
+      return window.L;
+    })().catch((err) => {
+      leafletPromise = null; // try again next time
+      throw err;
+    });
+  }
+  return leafletPromise.then((L) => {
+    for (const el of document.querySelectorAll("nudge-panel")) el._addLeafletCss();
+    return L;
+  });
+}
+
+function pinIcon(L) {
+  return L.divIcon({
+    className: "nudge-pin",
+    html: `<svg viewBox="0 0 32 44" width="32" height="44"><path d="M16 1C7.7 1 1 7.6 1 15.9 1 27 16 43 16 43s15-16 15-27.1C31 7.6 24.3 1 16 1z" fill="#2fd36b" stroke="#04220f" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="#04220f"/></svg>`,
+    iconSize: [32, 44],
+    iconAnchor: [16, 43],
+  });
+}
+
+function groupBy(items) {
+  const m = new Map();
+  for (const i of items) m.set(i.place, [...(m.get(i.place) || []), i]);
+  // Home first, then A to Z
+  return [...m.entries()].sort(([a], [b]) => (a === "home" ? -1 : b === "home" ? 1 : a.localeCompare(b)));
+}
+
+function prio(p) {
+  if (p === "urgent") return `<span class="chip urgent">Urgent</span>`;
+  if (p === "high") return `<span class="chip high">High</span>`;
+  if (p === "low") return `<span class="chip low">Low</span>`;
+  return "";
+}
+
+function stat(n, label, kind, icon) {
+  return `<div class="stat ${kind} ${n ? "" : "zero"}"><ha-icon icon="${icon}"></ha-icon><div class="n">${n}</div><div class="l">${esc(label)}</div></div>`;
+}
+
+function empty(icon, head, text) {
+  return `<div class="empty"><ha-icon icon="${icon}"></ha-icon><div class="eh">${esc(head)}</div><div class="et">${esc(text)}</div></div>`;
+}
+
+const STYLE = `
+:host {
+  --nudge-green: #2fd36b;
+  --nudge-red: #ff4d4d;
+  --nudge-amber: #ffb020;
+  --bg: var(--primary-background-color, #111);
+  --card: var(--ha-card-background, var(--card-background-color, #1c1c1c));
+  --text: var(--primary-text-color, #e8e8e8);
+  --muted: var(--secondary-text-color, #9a9a9a);
+  --line: var(--divider-color, rgba(255,255,255,.08));
+  --radius: var(--ha-card-border-radius, 16px);
+  display: block; min-height: 100vh; background: var(--bg); color: var(--text);
+  font-family: var(--paper-font-body1_-_font-family, Roboto, system-ui, sans-serif);
+  -webkit-font-smoothing: antialiased;
+}
+* { box-sizing: border-box; }
+ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
+.toolbar {
+  position: sticky; top: 0; z-index: 2; height: var(--header-height, 56px);
+  display: flex; align-items: center; gap: 4px; padding: 0 12px;
+  background: var(--app-header-background-color, var(--bg)); color: var(--app-header-text-color, var(--text));
+  border-bottom: 1px solid var(--app-header-border-bottom, var(--line));
+}
+.brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 500; }
+.logo {
+  width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+  background: radial-gradient(circle at 50% 40%, rgba(47,211,107,.28), rgba(47,211,107,.06)); color: var(--nudge-green);
+}
+.logo ha-icon { --mdc-icon-size: 20px; }
+main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
+
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.stat {
+  background: var(--card); border-radius: var(--radius); padding: 14px 12px 12px;
+  border: 1px solid var(--line); position: relative; overflow: hidden;
+}
+.stat ha-icon { position: absolute; top: 12px; right: 12px; color: var(--muted); --mdc-icon-size: 18px; }
+.stat .n { font-size: 30px; font-weight: 600; line-height: 1; letter-spacing: -.5px; }
+.stat .l { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.25; }
+.stat.hot:not(.zero) { background: linear-gradient(135deg, rgba(255,77,77,.22), rgba(255,176,32,.12)), var(--card); border-color: rgba(255,120,60,.35); }
+.stat.hot:not(.zero) .n, .stat.hot:not(.zero) ha-icon { color: #ff8a4c; }
+.stat.cool:not(.zero) .n { color: var(--nudge-green); }
+.stat.zero .n { color: var(--muted); }
+
+.add {
+  margin-top: 16px; display: flex; align-items: center; gap: 8px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 6px 6px 14px;
+  transition: border-color .15s, box-shadow .15s;
+}
+.add:focus-within { border-color: rgba(47,211,107,.6); box-shadow: 0 0 0 3px rgba(47,211,107,.15); }
+.add > ha-icon { color: var(--nudge-green); }
+.add input {
+  flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text);
+  font: inherit; font-size: 16px; padding: 8px 0;
+}
+.add input::placeholder { color: var(--muted); opacity: .8; }
+.add button {
+  border: 0; border-radius: 999px; padding: 10px 18px; font: inherit; font-weight: 600; font-size: 14px;
+  background: var(--nudge-green); color: #04220f; cursor: pointer;
+}
+.add button:disabled { opacity: .5; }
+.hint { font-size: 12px; color: var(--muted); margin: 8px 16px 0; min-height: 16px; }
+.hint.ok { color: var(--nudge-green); }
+.hint.bad { color: var(--nudge-red); }
+
+h2 {
+  font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  margin: 26px 4px 10px; display: flex; align-items: center; gap: 8px;
+}
+.pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--nudge-red); box-shadow: 0 0 0 0 rgba(255,77,77,.7); animation: pulse 1.8s infinite; }
+@keyframes pulse { 70% { box-shadow: 0 0 0 9px rgba(255,77,77,0); } 100% { box-shadow: 0 0 0 0 rgba(255,77,77,0); } }
+
+.card {
+  background: var(--card); border-radius: var(--radius); border: 1px solid var(--line);
+  margin-bottom: 10px; overflow: hidden; transition: opacity .2s;
+}
+.card.hot {
+  padding: 16px 16px 14px; position: relative;
+  background: linear-gradient(120deg, rgba(255,77,77,.16), rgba(255,176,32,.06) 60%, transparent), var(--card);
+  border-color: rgba(255,110,60,.35);
+}
+.card.hot::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+  background: linear-gradient(var(--nudge-red), var(--nudge-amber));
+}
+.hot-text { font-size: 18px; font-weight: 500; line-height: 1.3; }
+.meta { font-size: 13px; color: var(--muted); margin-top: 4px; }
+.actions { display: flex; gap: 8px; margin-top: 14px; }
+.actions button {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 9px 16px;
+  font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; border: 1px solid transparent;
+}
+.actions ha-icon { --mdc-icon-size: 18px; }
+.done { background: var(--nudge-green); color: #04220f; }
+.ghost { background: transparent; color: var(--text); border-color: var(--line) !important; }
+.busy { opacity: .45; pointer-events: none; }
+
+.place { padding: 4px 0; }
+.place + .place { border-top: 1px solid var(--line); }
+.place-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 6px; }
+.place-icon {
+  width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(47,211,107,.12); color: var(--nudge-green);
+}
+.place-icon.list { background: rgba(80,160,255,.13); color: #6cb0ff; }
+.place-icon.no-zone { background: rgba(255,176,32,.14); color: var(--nudge-amber); }
+.place-icon ha-icon { --mdc-icon-size: 17px; }
+.place-name { font-weight: 600; font-size: 15px; flex: 1; }
+.count { font-size: 12px; color: var(--muted); background: rgba(127,127,127,.14); border-radius: 999px; padding: 2px 9px; }
+.row { display: flex; align-items: center; gap: 12px; padding: 8px 14px; min-height: 48px; transition: opacity .2s; }
+.tick {
+  flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--muted); background: none;
+  color: transparent; display: grid; place-items: center; cursor: pointer; padding: 0; transition: all .15s;
+}
+.tick ha-icon { --mdc-icon-size: 16px; }
+.tick:hover, .tick:active { border-color: var(--nudge-green); color: var(--nudge-green); }
+.row.busy .tick { background: var(--nudge-green); border-color: var(--nudge-green); color: #04220f; }
+.row.busy .row-text { text-decoration: line-through; }
+.row-text { flex: 1; font-size: 15px; line-height: 1.35; }
+.when { flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.when ha-icon { --mdc-icon-size: 15px; }
+.chip {
+  display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  border-radius: 6px; padding: 2px 6px; margin-right: 8px; vertical-align: 2px;
+}
+.chip.urgent { background: var(--nudge-red); color: #fff; }
+.chip.high { background: rgba(255,176,32,.18); color: var(--nudge-amber); }
+.chip.low { background: rgba(127,127,127,.18); color: var(--muted); }
+.card.warn { border-color: rgba(255,176,32,.3); }
+.note { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--muted); padding: 12px 14px 4px; line-height: 1.4; }
+.note ha-icon { color: var(--nudge-amber); flex: none; }
+
+.empty { text-align: center; padding: 56px 20px; color: var(--muted); }
+.empty ha-icon { --mdc-icon-size: 56px; color: var(--nudge-green); opacity: .85; }
+.empty .eh { font-size: 20px; color: var(--text); margin-top: 12px; font-weight: 500; }
+.empty .et { font-size: 14px; margin-top: 6px; }
+
+.pick {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 6px 12px;
+  border: 1px solid rgba(255,176,32,.45); background: rgba(255,176,32,.1); color: var(--nudge-amber);
+  font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.pick ha-icon { --mdc-icon-size: 16px; }
+
+.sheet {
+  position: fixed; inset: 0; z-index: 10; background: rgba(0,0,0,.6); display: flex;
+  align-items: flex-end; justify-content: center; animation: fade .15s;
+}
+@keyframes fade { from { opacity: 0; } }
+.sheet-box {
+  width: 100%; max-width: 680px; height: min(92vh, 760px); background: var(--card); color: var(--text);
+  border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line); animation: up .2s ease-out;
+}
+@keyframes up { from { transform: translateY(30px); } }
+@media (min-width: 700px) { .sheet { align-items: center; } .sheet-box { border-radius: 20px; } }
+.sheet-head { display: flex; align-items: flex-start; gap: 12px; padding: 16px 16px 8px; }
+.sheet-head > div { flex: 1; }
+.sheet-title { font-size: 19px; font-weight: 600; }
+.sheet-sub { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.x { border: 0; background: rgba(127,127,127,.15); color: var(--text); width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; }
+.search {
+  margin: 4px 16px 8px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+  border-radius: 999px; background: var(--bg); border: 1px solid var(--line);
+}
+.search ha-icon { color: var(--muted); }
+.search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 16px; padding: 11px 0; }
+.results { margin: 0 16px; max-height: 32%; overflow: auto; }
+.res {
+  width: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; padding: 9px 4px; border: 0;
+  border-bottom: 1px solid var(--line); background: none; color: var(--text); font: inherit; font-size: 13px; line-height: 1.35; cursor: pointer;
+}
+.res ha-icon { color: var(--nudge-green); --mdc-icon-size: 18px; flex: none; }
+.res.muted { color: var(--muted); cursor: default; }
+.map { flex: 1; min-height: 220px; margin-top: 8px; background: #222; }
+.nudge-pin { background: none; border: 0; filter: drop-shadow(0 3px 4px rgba(0,0,0,.5)); }
+.sheet-foot { display: flex; align-items: center; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
+.picked { flex: 1; font-size: 12px; color: var(--muted); line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.save {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 11px 18px;
+  background: var(--nudge-green); color: #04220f; font: inherit; font-weight: 700; font-size: 14px; cursor: pointer;
+}
+.save:disabled { opacity: .4; cursor: default; }
+.save ha-icon { --mdc-icon-size: 18px; }
+
+@media (max-width: 420px) {
+  .stat .n { font-size: 26px; }
+  .stats { gap: 8px; }
+  main { padding: 12px 12px 40px; }
+}
+`;
+
+customElements.define("nudge-panel", NudgePanel);
