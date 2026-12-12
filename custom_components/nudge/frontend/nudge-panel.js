@@ -13,7 +13,9 @@ const EXAMPLES = [
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const title = (place) => (place === "home" ? "Home" : String(place || "").replace(/\b\w/g, (c) => c.toUpperCase()));
+// "jean's house" -> "Jean's House" (\b\w would also capitalise the s after the apostrophe)
+const title = (place) =>
+  place === "home" ? "Home" : String(place || "").replace(/(^|[\s\-/])(\w)/g, (m, sep, c) => sep + c.toUpperCase());
 
 function minutesUntil(iso) {
   if (!iso) return null;
@@ -138,6 +140,9 @@ class NudgePanel extends HTMLElement {
     let L;
     try {
       L = await loadLeaflet();
+      // Inside Home Assistant this panel sits several shadow roots deep, so the CSS must be
+      // added to our own root (a document-wide lookup can't see it).
+      this._addLeafletCss();
     } catch (err) {
       this._toast(`Couldn't load the map: ${err.message || err}`);
       return;
@@ -454,10 +459,7 @@ function loadLeaflet() {
       throw err;
     });
   }
-  return leafletPromise.then((L) => {
-    for (const el of document.querySelectorAll("nudge-panel")) el._addLeafletCss();
-    return L;
-  });
+  return leafletPromise;
 }
 
 function pinIcon(L) {
