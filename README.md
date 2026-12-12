@@ -6,7 +6,14 @@
 
 Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Google Tasks. Nudge sees it, waits until you get home, then notifies your phone and watch, and keeps reminding you until you tap **Done**. Tapping Done ticks the task off in Google Tasks too.
 
+## How it works
+**1. Set a reminder by voice.** Say it to Google, and Nudge reminds you when you get there:
+
 ![Say "Hey Google, remind me to buy batteries when I get to Costco". Gemini saves it to Google Tasks. When you arrive at Costco, Nudge notifies you until you tap Done.](docs/img/how-it-works.svg)
+
+**2. A place you have no zone for?** Nudge finds it and asks once:
+
+![No zone for Costco yet: Nudge finds it on OpenStreetMap and asks "Where is Costco?" with Use it or I'm here now. Either button creates a normal zone.](docs/img/where-is.svg)
 
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
@@ -48,7 +55,6 @@ Settings → Devices & services → Nudge → **Configure**:
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
 
 ## Places without a zone
-![No zone for Costco yet: Nudge finds it on OpenStreetMap and asks "Where is Costco?" with Use it or I'm here now. Either button creates a normal zone.](docs/img/where-is.svg)
 
 When a reminder names a place you have no zone for, Nudge searches **OpenStreetMap** (free) for it within 30 km of home and picks the closest match, preferring an exact name ("Costco" over "Costco Gasoline"). Your phone asks:
 
