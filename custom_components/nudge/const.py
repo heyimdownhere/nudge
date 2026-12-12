@@ -33,6 +33,15 @@ def conf_repeat(priority: str) -> str:
 
 ACTION_DONE = "NUDGE_DONE::"
 ACTION_SNOOZE = "NUDGE_SNOOZE::"
+ACTION_ZONE_USE = "NUDGE_ZONE_USE::"  # use the place found on OpenStreetMap
+ACTION_ZONE_HERE = "NUDGE_ZONE_HERE::"  # save where the person is now
+
+# Auto zones (see places.py)
+CONF_AUTO_ZONES = "auto_zones"
+CONF_ZONE_SEARCH_KM = "zone_search_km"
+CONF_ZONE_RADIUS = "zone_radius_m"
+DEFAULT_ZONE_SEARCH_KM = 30
+DEFAULT_ZONE_RADIUS = 150
 TICK = timedelta(seconds=30)
 RESYNC = timedelta(minutes=2)  # re-read Home Assistant's copy of the list (no API call)
 # Home Assistant's Google Tasks integration only fetches from Google every 30

@@ -154,6 +154,10 @@ class ClaudeFallback:
     async def async_flush(self) -> None:
         await self._store.async_save({"cache": self.cache, "log": self.log, "today": self.today})
 
+    def record(self, **entry: Any) -> None:
+        """Add an entry to the persistent Nudge log (also used for auto zones)."""
+        self._record(**entry)
+
     def _record(self, **entry: Any) -> None:
         self.log.append({"at": dt_util.now().isoformat(timespec="seconds"), **entry})
         del self.log[:-LOG_SIZE]

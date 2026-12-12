@@ -15,6 +15,28 @@ def auto_enable_custom_integrations(enable_custom_integrations):
     yield
 
 
+@pytest.fixture(autouse=True)
+def fake_openstreetmap(monkeypatch):
+    """Never reach the real OpenStreetMap in tests. Set .found to what a search returns."""
+    from custom_components.nudge import places
+
+    class Fake:
+        found = None
+        queries: list[str] = []
+
+    fake = Fake()
+    fake.queries = []
+
+    async def find(hass, query, lat, lon, radius_km):
+        fake.queries.append(query)
+        if isinstance(fake.found, Exception):
+            raise fake.found
+        return fake.found
+
+    monkeypatch.setattr(places, "async_find", find)
+    return fake
+
+
 class FakeWorld:
     """Fake task list + phone. items: list of {"uid", "summary"}; sent: notifications."""
 

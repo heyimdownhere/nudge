@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 from typing import Any
@@ -15,9 +16,12 @@ from homeassistant.util import dt as dt_util
 from .const import (
     ACTION_DONE,
     ACTION_SNOOZE,
+    ACTION_ZONE_HERE,
+    ACTION_ZONE_USE,
     ALREADY_THERE_NEXT,
     ALREADY_THERE_NOW,
     CONF_ALREADY_THERE,
+    CONF_AUTO_ZONES,
     CONF_CLAUDE_CAP,
     CONF_CLAUDE_KEY,
     CONF_NOTIFY,
@@ -25,11 +29,15 @@ from .const import (
     CONF_QUIET_END,
     CONF_QUIET_START,
     CONF_SNOOZE,
+    CONF_ZONE_RADIUS,
+    CONF_ZONE_SEARCH_KM,
     CONF_TODO,
     DEFAULT_CLAUDE_CAP,
     DEFAULT_QUIET_END,
     DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
+    DEFAULT_ZONE_RADIUS,
+    DEFAULT_ZONE_SEARCH_KM,
     DOMAIN,
     PRIORITY,
     REFRESH,
@@ -37,6 +45,7 @@ from .const import (
     TICK,
     conf_repeat,
 )
+from . import places
 from .claude import ClaudeFallback
 from .parser import match_zones, parse
 
@@ -48,6 +57,11 @@ NOT_A_PLACE = ("unknown", "unavailable")
 
 WAITING = "waiting"  # waiting to arrive at / leave the place
 FIRING = "firing"  # triggered; nagging until done
+
+
+def _place_name(place: str) -> str:
+    """\"mom's house\" -> \"Mom's House\" (title() would give \"Mom'S House\")."""
+    return " ".join(w[:1].upper() + w[1:] for w in place.split())
 
 
 class NudgeEngine:
@@ -67,6 +81,10 @@ class NudgeEngine:
             dt_util.parse_time(opts.get(CONF_QUIET_START, DEFAULT_QUIET_START)),
             dt_util.parse_time(opts.get(CONF_QUIET_END, DEFAULT_QUIET_END)),
         )
+        self.auto_zones: bool = bool(opts.get(CONF_AUTO_ZONES, True))
+        self.zone_search_km = float(opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))
+        self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
+        self._asking_where: dict[str, str] = {}  # place -> uid whose notification asks about it
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self.claude = ClaudeFallback(
             hass, entry.entry_id, opts.get(CONF_CLAUDE_KEY, ""), int(opts.get(CONF_CLAUDE_CAP, DEFAULT_CLAUDE_CAP))
@@ -182,7 +200,7 @@ class NudgeEngine:
             self.reminders[uid] = rem
             if not rem["zones"]:
                 if known is None or known["place"] != rem["place"]:
-                    await self._send_no_zone(uid, parsed.place)
+                    self.hass.async_create_task(self._ask_where(uid))
             elif known is None and self._already_there(rem):
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
@@ -283,6 +301,10 @@ class NudgeEngine:
         action: str = event.data.get("action", "")
         if action.startswith(ACTION_DONE):
             self.hass.async_create_task(self.async_done(action.removeprefix(ACTION_DONE)))
+        elif action.startswith(ACTION_ZONE_USE):
+            self.hass.async_create_task(self._zone_from_search(action.removeprefix(ACTION_ZONE_USE)))
+        elif action.startswith(ACTION_ZONE_HERE):
+            self.hass.async_create_task(self._zone_here(action.removeprefix(ACTION_ZONE_HERE)))
         elif action.startswith(ACTION_SNOOZE):
             rem = self.reminders.get(action.removeprefix(ACTION_SNOOZE))
             if rem:
@@ -352,13 +374,112 @@ class NudgeEngine:
             wake += timedelta(days=1)
         return dt_util.as_utc(wake)
 
-    async def _send_no_zone(self, uid: str, place: str) -> None:
+    # -- auto zones ------------------------------------------------------
+
+    async def _ask_where(self, uid: str) -> None:
+        """A reminder names a place with no zone: look it up, then ask on the phone."""
+        rem = self.reminders.get(uid)
+        if not rem or rem["zones"]:
+            return
+        place = rem["place"]
+        other = self._asking_where.get(place)
+        if other and other != uid and other in self.reminders and not self.reminders[other]["zones"]:
+            return  # one question per place: that answer fixes both reminders
+        self._asking_where[place] = uid
+        found = None
+        if self.auto_zones:
+            home = self.hass.states.get("zone.home")
+            lat = (home.attributes.get("latitude") if home else None) or self.hass.config.latitude
+            lon = (home.attributes.get("longitude") if home else None) or self.hass.config.longitude
+            try:
+                found = await places.async_find(self.hass, place, lat, lon, self.zone_search_km)
+            except Exception as err:  # offline, rate limited...: fall back to "I'm here now"
+                _LOGGER.warning("OpenStreetMap search for %r failed: %s", place, err)
+                self.claude.record(event="zone_lookup", place=place, error=str(err) or type(err).__name__)
+            else:
+                self.claude.record(
+                    event="zone_lookup",
+                    place=place,
+                    found=found.label if found else None,
+                    distance=places.miles(found.distance_m) if found else None,
+                )
+        rem["suggestion"] = found.as_dict() if found else None
+        self._save()
+        name = _place_name(place)
+        actions = [{"action": f"{ACTION_ZONE_HERE}{uid}", "title": "📍 I'm here now"}]
+        data: dict[str, Any] = {"tag": f"nudge-zone-{uid}", "channel": PRIORITY["normal"]["channel"], "actions": actions}
+        if found:
+            message = (
+                f"For \u201c{rem['text']}\u201d. Closest match: {found.label}, {places.miles(found.distance_m)} "
+                f"from home. Save it as the \u201c{name}\u201d zone? Tap here to see it on a map."
+            )
+            actions.insert(0, {"action": f"{ACTION_ZONE_USE}{uid}", "title": "✅ Use it"})
+            data["clickAction"] = data["url"] = found.map_url
+        else:
+            message = (
+                f"For \u201c{rem['text']}\u201d: couldn't find \u201c{place}\u201d near home. "
+                f"Tap \u201cI'm here now\u201d when you're there, or add a zone named \u201c{name}\u201d."
+            )
+        await self._notify({"title": f"📍 Where is {name}?", "message": message, "data": data})
+
+    async def _zone_from_search(self, uid: str) -> None:
+        rem = self.reminders.get(uid)
+        if not rem or not rem.get("suggestion"):
+            return
+        s = rem["suggestion"]
+        await self._make_zone(uid, s["latitude"], s["longitude"], how=f"OpenStreetMap: {s['label']}")
+
+    async def _zone_here(self, uid: str) -> None:
+        rem = self.reminders.get(uid)
+        if not rem:
+            return
+        person = self.hass.states.get(self.person)
+        lat = person.attributes.get("latitude") if person else None
+        lon = person.attributes.get("longitude") if person else None
+        if lat is None or lon is None:
+            self.claude.record(event="zone_error", place=rem["place"], error="no location for the person")
+            await self._notify(
+                {
+                    "title": "Nudge: couldn't read your location",
+                    "message": "Check that location is on in the Home Assistant app, then try again.",
+                    "data": {"tag": f"nudge-zone-{uid}-err", "channel": PRIORITY["low"]["channel"]},
+                }
+            )
+            return
+        await self._make_zone(uid, lat, lon, how="where you were", fire_now=True)
+
+    async def _make_zone(self, uid: str, lat: float, lon: float, how: str, fire_now: bool = False) -> None:
+        rem = self.reminders.get(uid)
+        if not rem:
+            return
+        place = rem["place"]
+        if rem["zones"]:  # answered already (other button, or a zone added meanwhile)
+            await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
+            return
+        name = await places.async_create_zone(self.hass, _place_name(place), lat, lon, self.zone_radius)
+        if name is None:
+            self.claude.record(event="zone_error", place=place, error="zones can't be created")
+            return
+        self.claude.record(event="zone_created", place=place, zone=name, how=how, latitude=round(lat, 5), longitude=round(lon, 5))
+        _LOGGER.info("Created zone %r for %r (%s)", name, place, how)
+        self._asking_where.pop(place, None)
+        await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
+        for _ in range(50):  # the zone entity appears a moment after it is created
+            if any(s.name == name for s in self.hass.states.async_all("zone")):
+                break
+            await asyncio.sleep(0.1)
+        await self.async_sync()  # waiting reminders pick up the new zone
+        if fire_now:  # you're standing there: remind now instead of on the next arrival
+            for rid, r in self.reminders.items():
+                if r["state"] == WAITING and r["event"] == "arrive" and r["place"] == place and r["zones"]:
+                    r["state"] = FIRING
+                    self.hass.async_create_task(self._fire(rid))
+            self._save()
         await self._notify(
             {
-                "title": "Nudge: unknown place",
-                "message": f"No zone matches \"{place}\". Add a zone with \"{place}\" in its name "
-                "and this reminder will start working.",
-                "data": {"tag": f"nudge-{uid}", "channel": PRIORITY["normal"]["channel"]},
+                "title": f"📍 Saved the \u201c{name}\u201d zone",
+                "message": f"From {how}. Move or delete it any time in Settings \u2192 Areas, labels & zones \u2192 Zones.",
+                "data": {"tag": f"nudge-zone-{uid}-saved", "channel": PRIORITY["low"]["channel"]},
             }
         )
 

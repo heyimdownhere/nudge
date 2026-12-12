@@ -142,7 +142,7 @@ async def test_renamed_in_google(hass, world):
 
 async def test_unknown_place_then_zone_added(hass, world):
     entry = await setup(hass, world, [{"uid": "u", "summary": "Get stamps when I get to the post office"}])
-    assert world.shown[0]["title"] == "Nudge: unknown place"
+    assert world.shown[0]["title"] == "📍 Where is Post Office?"  # nothing found: "I'm here now" only
     hass.states.async_set("zone.post_office", "0", {"friendly_name": "Post Office"})
     await resync(hass, entry)
     assert len(world.shown) == 1  # no repeat of the notice

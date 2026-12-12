@@ -14,6 +14,7 @@ from .const import (
     ALREADY_THERE_NEXT,
     ALREADY_THERE_NOW,
     CONF_ALREADY_THERE,
+    CONF_AUTO_ZONES,
     CONF_CLAUDE_CAP,
     CONF_CLAUDE_KEY,
     CONF_NOTIFY,
@@ -21,11 +22,15 @@ from .const import (
     CONF_QUIET_END,
     CONF_QUIET_START,
     CONF_SNOOZE,
+    CONF_ZONE_RADIUS,
+    CONF_ZONE_SEARCH_KM,
     CONF_TODO,
     DEFAULT_CLAUDE_CAP,
     DEFAULT_QUIET_END,
     DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
+    DEFAULT_ZONE_RADIUS,
+    DEFAULT_ZONE_SEARCH_KM,
     DOMAIN,
     PRIORITY,
     conf_repeat,
@@ -133,6 +138,15 @@ class NudgeOptionsFlow(OptionsFlow):
                     mode=selector.SelectSelectorMode.LIST,
                 )
             )
+        )
+        fields[vol.Required(CONF_AUTO_ZONES, default=opts.get(CONF_AUTO_ZONES, True))] = selector.BooleanSelector()
+        fields[vol.Required(CONF_ZONE_SEARCH_KM, default=opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))] = (
+            selector.NumberSelector(
+                selector.NumberSelectorConfig(min=1, max=200, step=1, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="km")
+            )
+        )
+        fields[vol.Required(CONF_ZONE_RADIUS, default=opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))] = selector.NumberSelector(
+            selector.NumberSelectorConfig(min=30, max=2000, step=10, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="m")
         )
         fields[vol.Optional(CONF_CLAUDE_KEY, description={"suggested_value": opts.get(CONF_CLAUDE_KEY, "")})] = (
             selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD))

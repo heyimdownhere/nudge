@@ -19,7 +19,7 @@ Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhe
 | "…**when I get to the train**" / "…the station" | **Every** zone named *train* or *station*, so one reminder covers all your stations |
 | "…**when I leave** work" / "…**as I leave** work" / "…when I'm **leaving** work" | Notifies on leaving instead |
 | Gemini's rewrites: "…**when leaving** home", "…**upon arriving at** work", "…**when at** the gym" | Same as above (Gemini often drops the "I") |
-| "…when I get to **Tesco**" | Any zone with *Tesco* in its name (you get a notice if there isn't one) |
+| "…when I get to **Tesco**" | Any zone with *Tesco* in its name. No zone yet? Nudge finds it for you (below) |
 | "…**next time I'm at** Costco" | Same as "when I get to" |
 | "**Urgent**: …" / "…, **important**" / "…, **low priority**" | Sets the priority (below) |
 
@@ -43,6 +43,19 @@ Settings → Devices & services → Nudge → **Configure**:
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
+
+## Places without a zone
+When a reminder names a place you have no zone for, Nudge searches **OpenStreetMap** (free) for it within 30 km of home and picks the closest match, preferring an exact name ("Costco" over "Costco Gasoline"). Your phone asks:
+
+> **📍 Where is Costco?** Closest match: Costco, 1430 South Ashland Avenue, 2.1 mi from home. Save it as the "Costco" zone?  
+> **✅ Use it** · **📍 I'm here now**
+
+- **Use it** creates a normal Home Assistant zone there (150 m, changeable). Tap the notification itself to see the spot on a map first.
+- **I'm here now** saves the zone where your phone is, and reminds you straight away since you're there. This is the way for places a map can't know, like "Mom's house".
+- One question per place: answering it fixes every reminder for that place.
+- The zones are ordinary ones: move, resize or delete them under Settings → Areas, labels & zones → Zones.
+- Every search and every zone created goes in the Nudge log (diagnostics). Settings: turn the search off, change how far it looks, and the size of new zones.
+- Privacy: the search sends the place name and a box around your home area to OpenStreetMap's Nominatim service; nothing else.
 
 ## Claude fallback (optional)
 The built-in rules always go first: free, instant and offline. When they can't read a task, Nudge **logs it as a rule miss**. If you have put an Anthropic API key in the options, it then **asks Claude Haiku**, the lowest-cost Claude model, whether the task is a location reminder and what the place is.
