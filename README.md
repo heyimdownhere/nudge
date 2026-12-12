@@ -155,3 +155,7 @@ pip install -r requirements_test.txt   # Python 3.14; pulls in a test Home Assis
 python -m pytest -q                    # parser, engine and setup/options tests (*_test.py need the harness;
                                        # test_parser.py also runs with plain unittest, as CI does)
 ```
+
+The test harness lags behind Home Assistant releases (it ran 2026.10 when Home Assistant 2026.12 moved its zone list, and that bug only showed on a real install). After each HA release, install that version and run `python scripts/ha_compat_check.py`: it checks every HA internal Nudge relies on (Assist sentence triggers, the zone list, storage, todo services, selectors, the brand folder).
+
+When something goes wrong on a real install, read the logs first: Home Assistant's log (search "nudge") and Nudge's own log in Download diagnostics.
