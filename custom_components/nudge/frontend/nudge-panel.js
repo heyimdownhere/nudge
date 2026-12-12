@@ -137,19 +137,19 @@ class NudgePanel extends HTMLElement {
   async _openMap(uid) {
     const r = this._data().noZone.find((i) => i.uid === uid);
     if (!r) return;
-    let L;
+    let ml;
     try {
-      L = await loadLeaflet();
-      // Inside Home Assistant this panel sits several shadow roots deep, so the CSS must be
-      // added to our own root (a document-wide lookup can't see it).
-      this._addLeafletCss();
+      ml = await loadMapLibre();
+      // Inside Home Assistant this panel sits several shadow roots deep, so the map's CSS
+      // must be added to our own root (document-wide CSS can't reach in here).
+      this._addMapCss();
     } catch (err) {
       this._toast(`Couldn't load the map: ${err.message || err}`);
       return;
     }
     const cfg = this._hass.config || {};
-    const home = [cfg.latitude || 0, cfg.longitude || 0];
-    const guess = r.suggestion && r.suggestion.latitude != null ? [r.suggestion.latitude, r.suggestion.longitude] : null;
+    const home = [cfg.longitude || 0, cfg.latitude || 0]; // MapLibre order: [lng, lat]
+    const guess = r.suggestion && r.suggestion.latitude != null ? [r.suggestion.longitude, r.suggestion.latitude] : null;
     const radius = this._sensors()[0]?.attributes.zone_radius_m || 150;
 
     const sheet = document.createElement("div");
@@ -168,38 +168,59 @@ class NudgePanel extends HTMLElement {
         <div class="results"></div>
         <div class="map"></div>
         <div class="sheet-foot">
-          <div class="picked">${guess ? `Pin on OpenStreetMap's guess: ${esc(r.suggestion.label || "")}` : "No pin yet"}</div>
+          <div class="picked">No pin yet</div>
           <button class="save" disabled><ha-icon icon="mdi:map-marker-check"></ha-icon>Save place</button>
         </div>
       </div>`;
     this.shadowRoot.appendChild(sheet);
     const $ = (s) => sheet.querySelector(s);
-    const map = L.map($(".map"), { zoomControl: true, attributionControl: true }).setView(guess || home, guess ? 16 : 13);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank">OpenStreetMap</a>',
-    }).addTo(map);
-    L.circleMarker(home, { radius: 6, color: "#fff", weight: 2, fillColor: "#2fd36b", fillOpacity: 1 }).addTo(map).bindTooltip("Home");
+    // OpenFreeMap "liberty": OpenStreetMap data in a clean, Google-like style. Free, no key.
+    const map = new ml.Map({
+      container: $(".map"),
+      style: "https://tiles.openfreemap.org/styles/liberty",
+      center: guess || home,
+      zoom: guess ? 16 : 13,
+      attributionControl: { compact: true },
+      dragRotate: false,
+      pitchWithRotate: false,
+    });
+    map.touchZoomRotate.disableRotation();
+    map.on("load", () => {
+      // Flat buildings read better on a phone than the style's 3D ones.
+      if (map.getLayer("building-3d")) map.setLayoutProperty("building-3d", "visibility", "none");
+    });
+    // A few minor icons are missing from the style's sprite: draw nothing instead of logging.
+    map.on("styleimagemissing", (e) => map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }));
+    map.addControl(new ml.NavigationControl({ showCompass: false }), "top-right");
+    new ml.Marker({ element: homeDot() }).setLngLat(home).addTo(map);
 
     let pin = null;
-    let ring = null;
     const save = $(".save");
-    const place = (latlng, label) => {
+    const ringReady = new Promise((ok) => map.on("load", ok));
+    const drawRing = async (lngLat) => {
+      await ringReady;
+      const data = ringGeoJson(lngLat, radius);
+      const src = map.getSource("zone");
+      if (src) return src.setData(data);
+      map.addSource("zone", { type: "geojson", data });
+      map.addLayer({ id: "zone-fill", type: "fill", source: "zone", paint: { "fill-color": "#2fd36b", "fill-opacity": 0.15 } });
+      map.addLayer({ id: "zone-line", type: "line", source: "zone", paint: { "line-color": "#1fa652", "line-width": 2 } });
+    };
+    const place = (lngLat, label) => {
       if (!pin) {
-        pin = L.marker(latlng, { draggable: true, icon: pinIcon(L) }).addTo(map);
-        ring = L.circle(latlng, { radius, color: "#2fd36b", weight: 2, fillOpacity: 0.12 }).addTo(map);
-        pin.on("drag", () => ring.setLatLng(pin.getLatLng()));
-        pin.on("dragend", () => ($(".picked").textContent = coords(pin.getLatLng())));
+        pin = new ml.Marker({ element: pinElement(), anchor: "bottom", draggable: true }).setLngLat(lngLat).addTo(map);
+        pin.on("drag", () => drawRing(pin.getLngLat()));
+        pin.on("dragend", () => ($(".picked").textContent = coords(pin.getLngLat())));
       } else {
-        pin.setLatLng(latlng);
-        ring.setLatLng(latlng);
+        pin.setLngLat(lngLat);
       }
-      $(".picked").textContent = label || coords(pin.getLatLng());
+      drawRing(pin.getLngLat());
+      $(".picked").textContent = label || coords(pin.getLngLat());
       save.disabled = false;
     };
-    if (guess) place(guess, `OpenStreetMap's guess: ${r.suggestion.label || coords({ lat: guess[0], lng: guess[1] })}`);
-    map.on("click", (e) => place(e.latlng));
-    setTimeout(() => map.invalidateSize(), 60); // sized after the sheet is on screen
+    if (guess) place(guess, `OpenStreetMap's guess: ${r.suggestion.label || ""}`);
+    map.on("click", (e) => place(e.lngLat));
+    setTimeout(() => map.resize(), 60); // sized after the sheet is on screen
 
     const close = () => {
       map.remove();
@@ -219,10 +240,10 @@ class NudgePanel extends HTMLElement {
         const d = 0.6; // ~65 km box to prefer nearby results; not a hard limit
         const url =
           `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&q=${encodeURIComponent(q)}` +
-          `&viewbox=${home[1] - d},${home[0] + d},${home[1] + d},${home[0] - d}`;
+          `&viewbox=${home[0] - d},${home[1] + d},${home[0] + d},${home[1] - d}`;
         const hits = await (await fetch(url, { headers: { Accept: "application/json" } })).json();
         if (!hits.length) {
-          box.innerHTML = `<div class="res muted">Nothing found. Try the street, or tap the map.</div>`;
+          box.innerHTML = `<div class="res muted">Nothing found. Try the street address, or tap the map.</div>`;
           return;
         }
         box.innerHTML = hits
@@ -231,8 +252,8 @@ class NudgePanel extends HTMLElement {
         box.querySelectorAll("[data-i]").forEach((b) =>
           b.addEventListener("click", () => {
             const h = hits[+b.dataset.i];
-            const ll = [+h.lat, +h.lon];
-            map.setView(ll, 17);
+            const ll = [+h.lon, +h.lat];
+            map.jumpTo({ center: ll, zoom: 17 });
             place(ll, h.display_name);
             box.innerHTML = "";
           })
@@ -244,7 +265,7 @@ class NudgePanel extends HTMLElement {
 
     save.addEventListener("click", async () => {
       if (!pin) return;
-      const { lat, lng } = pin.getLatLng();
+      const { lat, lng } = pin.getLngLat();
       save.disabled = true;
       save.lastChild.textContent = "Saving…";
       try {
@@ -259,11 +280,11 @@ class NudgePanel extends HTMLElement {
     });
   }
 
-  _addLeafletCss() {
-    if (leafletCss && !this.shadowRoot.querySelector("style.leaflet")) {
+  _addMapCss() {
+    if (mapCss && !this.shadowRoot.querySelector("style.maplibre")) {
       const st = document.createElement("style");
-      st.className = "leaflet";
-      st.textContent = leafletCss;
+      st.className = "maplibre";
+      st.textContent = mapCss;
       this.shadowRoot.prepend(st);
     }
   }
@@ -435,40 +456,58 @@ class NudgePanel extends HTMLElement {
 
 const coords = (ll) => `Pin at ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
 
-// Leaflet ships inside the integration (frontend/leaflet, BSD-2): no CDN needed.
+// MapLibre GL ships inside the integration (frontend/maplibre, BSD-3): no CDN needed.
 // Its CSS has to live inside our shadow root, so it is fetched once as text.
-let leafletPromise = null;
-let leafletCss = "";
-function loadLeaflet() {
-  if (!leafletPromise) {
-    const base = new URL("leaflet/", import.meta.url);
-    leafletPromise = (async () => {
-      leafletCss = await (await fetch(new URL("leaflet.css", base))).text();
-      if (!window.L || !window.L.map) {
+let mapPromise = null;
+let mapCss = "";
+function loadMapLibre() {
+  if (!mapPromise) {
+    const base = new URL("maplibre/", import.meta.url);
+    mapPromise = (async () => {
+      mapCss = await (await fetch(new URL("maplibre-gl.css", base))).text();
+      if (!window.maplibregl) {
         await new Promise((ok, fail) => {
           const s = document.createElement("script");
-          s.src = new URL("leaflet.js", base).href;
+          s.src = new URL("maplibre-gl.js", base).href;
           s.onload = ok;
-          s.onerror = () => fail(new Error("leaflet.js didn't load"));
+          s.onerror = () => fail(new Error("maplibre-gl.js didn't load"));
           document.head.appendChild(s);
         });
       }
-      return window.L;
+      return window.maplibregl;
     })().catch((err) => {
-      leafletPromise = null; // try again next time
+      mapPromise = null; // try again next time
       throw err;
     });
   }
-  return leafletPromise;
+  return mapPromise;
 }
 
-function pinIcon(L) {
-  return L.divIcon({
-    className: "nudge-pin",
-    html: `<svg viewBox="0 0 32 44" width="32" height="44"><path d="M16 1C7.7 1 1 7.6 1 15.9 1 27 16 43 16 43s15-16 15-27.1C31 7.6 24.3 1 16 1z" fill="#2fd36b" stroke="#04220f" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="#04220f"/></svg>`,
-    iconSize: [32, 44],
-    iconAnchor: [16, 43],
-  });
+function pinElement() {
+  const el = document.createElement("div");
+  el.className = "nudge-pin";
+  el.innerHTML = `<svg viewBox="0 0 32 44" width="32" height="44"><path d="M16 1C7.7 1 1 7.6 1 15.9 1 27 16 43 16 43s15-16 15-27.1C31 7.6 24.3 1 16 1z" fill="#2fd36b" stroke="#04220f" stroke-width="2"/><circle cx="16" cy="16" r="5.5" fill="#04220f"/></svg>`;
+  return el;
+}
+
+function homeDot() {
+  const el = document.createElement("div");
+  el.className = "home-dot";
+  el.title = "Home";
+  return el;
+}
+
+// The zone as a 64-point polygon, `meters` around the pin (what HA's zone will cover).
+function ringGeoJson(lngLat, meters) {
+  const { lng, lat } = lngLat.lng !== undefined ? lngLat : { lng: lngLat[0], lat: lngLat[1] };
+  const dLat = meters / 111320;
+  const dLng = meters / (111320 * Math.cos((lat * Math.PI) / 180));
+  const ring = [];
+  for (let i = 0; i <= 64; i++) {
+    const a = (i / 64) * 2 * Math.PI;
+    ring.push([lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)]);
+  }
+  return { type: "Feature", geometry: { type: "Polygon", coordinates: [ring] } };
 }
 
 function groupBy(items) {
@@ -668,7 +707,9 @@ h2 {
 .res ha-icon { color: var(--nudge-green); --mdc-icon-size: 18px; flex: none; }
 .res.muted { color: var(--muted); cursor: default; }
 .map { flex: 1; min-height: 220px; margin-top: 8px; background: #222; }
-.nudge-pin { background: none; border: 0; filter: drop-shadow(0 3px 4px rgba(0,0,0,.5)); }
+.nudge-pin { cursor: grab; filter: drop-shadow(0 3px 4px rgba(0,0,0,.5)); }
+.home-dot { width: 14px; height: 14px; border-radius: 50%; background: #2fd36b; border: 2px solid #fff; box-shadow: 0 0 0 4px rgba(47,211,107,.25); }
+.maplibregl-ctrl-attrib { font-size: 11px; }
 .sheet-foot { display: flex; align-items: center; gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .picked { flex: 1; font-size: 12px; color: var(--muted); line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .save {

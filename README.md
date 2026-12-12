@@ -137,7 +137,7 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 - **Waiting**, grouped by place (Home first), showing arrive or leave; and your **place lists** (Costco, Hy-Vee, ...). Tap a circle to tick one off.
 - **Quick add**: type it as you would say it ("Buy milk when I get home", "Batteries at Costco"); it goes into your task list, and Nudge reads it from there like any other task.
 
-It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below. The map uses OpenStreetMap tiles and search from your browser; Leaflet (BSD-2) ships inside the integration.
+It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below. The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.
 
 ## Dashboard
 Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:
