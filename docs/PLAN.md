@@ -35,6 +35,7 @@ Low: quiet, no repeat · Normal: short buzz, 60 min · High: double buzz, 15 min
 
 ## Roadmap
 - **0.1**: parser, engine, config flow.
-- **0.2** (now): engine tests inside a test Home Assistant; options (repeat times, snooze, "already there": wait for next arrival by default, or fire now); follows renames in Google Tasks; phone picked from the person; "Urgent:" with a colon; state saved on reload. Still to do: first test on the real server and phone.
-- **0.3**: quick-add dashboard card (`milk @tesco !!`), a list of waiting reminders with their places.
+- **0.2**: engine tests inside a test Home Assistant; options (repeat times, snooze, "already there": wait for next arrival by default, or fire now); follows renames in Google Tasks; phone picked from the person; "Urgent:" with a colon; state saved on reload. Still to do: first test on the real server and phone.
+- **0.2.1** (now): more phrasings ("next time I'm at", "when I get back", "as I leave", "when I'm leaving", "my apartment", "…tonight"); GPS dropouts ignored; zones added later join waiting reminders; reminders sensor for dashboards.
+- **0.3**: quick-add dashboard card (`milk @tesco !!`).
 - **Later**: time windows ("only weekdays"), Bluetooth/Wi-Fi triggers (car connected), Assist intent as a second voice route, watch tile.

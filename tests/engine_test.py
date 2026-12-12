@@ -15,7 +15,7 @@ DATA = {"todo_entity": "todo.my_tasks", "person": "person.sam", "notify_service"
 
 async def setup(hass: HomeAssistant, world, items=(), options=None) -> MockConfigEntry:
     world.items = [dict(i) for i in items]
-    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options=options or {})
+    entry = MockConfigEntry(domain=DOMAIN, title="Nudge", data=DATA, options=options or {})
     entry.add_to_hass(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -164,3 +164,45 @@ async def test_survives_restart(hass, world, freezer):
     await hass.async_block_till_done()
     await later(hass, freezer, 6)
     assert len(world.shown) == 2
+
+
+async def test_gps_dropout_is_not_an_arrival(hass, world):
+    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
+    await setup(hass, world, [{"uid": "d", "summary": "Buy milk when I get home"}, {"uid": "e", "summary": "Lock up when I leave home"}])
+    await move(hass, "unavailable")
+    await move(hass, "home")
+    await move(hass, "unknown")
+    await move(hass, "home")
+    assert world.shown == []  # never really left
+    await move(hass, "not_home")
+    assert [n["message"] for n in world.shown] == ["Lock up"]
+
+
+async def test_new_zone_joins_waiting_reminder(hass, world):
+    entry = await setup(hass, world, [{"uid": "z", "summary": "Top up card when I get to the station"}])
+    assert engine(hass, entry).reminders["z"]["zones"] == ["zone.train_central"]
+    hass.states.async_set("zone.train_westfield", "0", {"friendly_name": "Train - Westfield"})
+    await resync(hass, entry)
+    await move(hass, "Train - Westfield")
+    assert len(world.shown) == 1
+
+
+async def test_sensor_lists_reminders(hass, world):
+    await setup(
+        hass,
+        world,
+        [
+            {"uid": "1", "summary": "Buy milk when I get home"},
+            {"uid": "2", "summary": "Urgent: stamps when I get to the post office"},
+            {"uid": "3", "summary": "Call mum at 6"},
+        ],
+    )
+    state = hass.states.get("sensor.nudge_reminders")
+    assert state is not None, [s.entity_id for s in hass.states.async_all("sensor")]
+    assert state.state == "2"
+    assert state.attributes["reminding"] == 0
+    assert {(r["text"], r["status"]) for r in state.attributes["reminders"]} == {("Buy milk", "waiting"), ("Stamps", "no zone")}
+    await move(hass, "home")
+    state = hass.states.get("sensor.nudge_reminders")
+    assert state.attributes["reminding"] == 1
+    assert state.attributes["reminders"][0]["text"] == "Buy milk"

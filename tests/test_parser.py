@@ -45,6 +45,20 @@ class ParseTest(unittest.TestCase):
     def test_prefix_stripped(self):
         self.check("Remind me to buy milk when I get home", "Buy milk", "home")
 
+    def test_more_phrasings(self):
+        self.check("Buy milk when I get back", "Buy milk", "home")
+        self.check("Buy milk next time I'm at Target", "Buy milk", "target")
+        self.check("Buy milk the next time I'm at the gym", "Buy milk", "gym")
+        self.check("Buy milk when I get to my apartment", "Buy milk", "apartment")
+        self.check("Buy milk when I get to my place", "Buy milk", "home")
+        self.check("Buy milk when I get home tonight", "Buy milk", "home")
+        self.check("Buy milk when I get to work this morning", "Buy milk", "work")
+        self.check("Buy milk as I leave work", "Buy milk", "work", event="leave")
+        self.check("Buy milk when I'm leaving work", "Buy milk", "work", event="leave")
+        self.check("Buy milk as I'm leaving the gym", "Buy milk", "gym", event="leave")
+        self.check("Pick up gas when I get home", "Pick up gas", "home")  # "as" inside "gas"
+        self.check("Get stamps when I get to Mike's work", "Get stamps", "mike's work")
+
     def test_not_a_location_reminder(self):
         for title in ("Buy milk", "Call mum tomorrow at 6", "when I get home", "Buy milk when I"):
             self.assertIsNone(parser.parse(title), title)

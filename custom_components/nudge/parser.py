@@ -13,21 +13,29 @@ PRIORITIES = ("low", "normal", "high", "urgent")
 # Words that name the same place. The key is the canonical place; zones are
 # matched against the key and every synonym (see match_zones).
 PLACE_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "home": ("home", "house", "back home", "the house"),
+    "home": ("home", "house", "back home", "the house", "my house", "my place", "my home"),
     "work": ("work", "the office", "office"),
     "gym": ("gym", "the gym"),
     "train": ("train", "the train", "station", "the station", "train station", "the train station"),
 }
 
+_WHEN = r"(?:when|once|as soon as|after|as|(?:the\s+)?next\s+time)"
 _ARRIVE = (
-    r"(?:when|once|as soon as|after)\s+"
+    rf"{_WHEN}\s+"
     r"(?:(?:i|we)\s+(?:get|arrive|am|are|reach)|i['’]m|we['’]re)"
     r"\s*(?:back\b\s*)?(?:(?:to|at|in)\b)?"
 )
-_LEAVE = r"(?:when|once|as soon as|before)\s+(?:i|we)\s+(?:leave|get out of|head out of)"
+_LEAVE = (
+    r"(?:when|once|as soon as|before|as|(?:the\s+)?next\s+time)\s+"
+    r"(?:(?:i|we)\s+(?:leave|get out of|head out of)|(?:i['’]m|i\s+am|we['’]re|we\s+are)\s+leaving)"
+)
+# Said after the place, not part of it: "when I get home tonight".
+_TIME_TAIL = re.compile(
+    r"\s+(?:tonight|today|later(?:\s+today)?|tomorrow|this\s+(?:morning|afternoon|evening)|after\s+work)$", re.IGNORECASE
+)
 
 _TRIGGER_RE = re.compile(
-    rf"\s*(?:,\s*)?(?P<trigger>{_ARRIVE}|{_LEAVE})\s*(?P<place>[\w’' -]*?)\s*[.!]*\s*$",
+    rf"\s*(?:,\s*)?(?P<trigger>(?<!\w)(?:{_LEAVE}|{_ARRIVE}))\s*(?P<place>[\w’' -]*?)\s*[.!]*\s*$",
     re.IGNORECASE,
 )
 
@@ -58,6 +66,7 @@ class Parsed:
 def _canonical_place(raw: str) -> str:
     raw = raw.strip().lower().rstrip(".!?")
     raw = re.sub(r"^(?:to|at|in)\s+", "", raw)
+    raw = re.sub(r"^my\s+(?!house$|place$|home$)", "", raw)  # "my apartment" -> "apartment"
     if raw in ("", "home", "back"):
         return "home"
     for key, words in PLACE_SYNONYMS.items():
@@ -78,10 +87,13 @@ def parse(title: str) -> Parsed | None:
     if not m:
         return None
     trigger = m.group("trigger").lower()
-    event = "leave" if re.search(r"leave|get out|head out", trigger) else "arrive"
-    raw_place = m.group("place")
-    if not raw_place.strip():
-        return None
+    event = "leave" if re.search(r"leav|get out|head out", trigger) else "arrive"
+    raw_place = _TIME_TAIL.sub("", m.group("place").strip())
+    if not raw_place:
+        if event == "arrive" and re.search(r"\bback$", trigger):
+            raw_place = "home"  # "when I get back"
+        else:
+            return None
     text = title[: m.start()].strip(" ,.")
     text = re.sub(r"^(?:remind me to|remind me|reminder to)\s+", "", text, flags=re.IGNORECASE)
     if not text:

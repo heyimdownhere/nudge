@@ -11,15 +11,16 @@ Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhe
 ## What you can say
 | You say | Nudge does |
 |---|---|
-| "Remind me to buy milk **when I get home**" | Notifies on arriving at `zone.home` |
+| "Remind me to buy milk **when I get home**" (or "when I get back", "when I get to my place") | Notifies on arriving at `zone.home` |
 | "…**when I get to work**" / "…to the office" | Any zone named *work* or *office* |
 | "…**when I get to the gym**" | Any zone named *gym* |
 | "…**when I get to the train**" / "…the station" | **Every** zone named *train* or *station*, so one reminder covers all your stations |
-| "…**when I leave** work" | Notifies on leaving instead |
+| "…**when I leave** work" / "…**as I leave** work" / "…when I'm **leaving** work" | Notifies on leaving instead |
 | "…when I get to **Tesco**" | Any zone with *Tesco* in its name (you get a notice if there isn't one) |
+| "…**next time I'm at** Costco" | Same as "when I get to" |
 | "**Urgent**: …" / "…, **important**" / "…, **low priority**" | Sets the priority (below) |
 
-Reminders without a place ("call mum at 6") are left to Google as usual.
+Reminders without a place ("call mum at 6") are left to Google as usual. Words after the place like "tonight" or "this morning" are ignored. A phone briefly losing GPS (home → unavailable → home) does not count as leaving or arriving.
 
 ## Priorities
 | Priority | Phone | Repeats until done |
@@ -38,6 +39,16 @@ Settings → Devices & services → Nudge → **Configure**:
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
+
+## Dashboard
+Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:
+```yaml
+type: markdown
+content: >
+  {% for r in state_attr('sensor.nudge_superhome_reminders', 'reminders') or [] %}
+  - **{{ r.text }}** · {{ r.when }} {{ r.place }} · {{ r.status }}
+  {% endfor %}
+```
 
 ## Install
 1. Needs: Home Assistant reachable from outside your home, the Companion app on your phone with location on, and the **Google Tasks** integration set up for the list Gemini uses (usually *My Tasks*).

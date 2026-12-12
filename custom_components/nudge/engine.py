@@ -33,6 +33,10 @@ from .parser import match_zones, parse
 
 _LOGGER = logging.getLogger(__name__)
 
+# Person states that are not a place: a phone dropping off GPS for a moment
+# (home -> unavailable -> home) must not count as leaving and arriving.
+NOT_A_PLACE = ("unknown", "unavailable")
+
 WAITING = "waiting"  # waiting to arrive at / leave the place
 FIRING = "firing"  # triggered; nagging until done
 
@@ -54,11 +58,16 @@ class NudgeEngine:
         self.reminders: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
         self._last_sync: datetime | None = None
+        self._where: str | None = None  # last real place of the person
+        self._listeners: list = []  # entities to refresh when reminders change
 
     # -- lifecycle -------------------------------------------------------
 
     async def async_start(self) -> None:
         self.reminders = (await self._store.async_load()) or {}
+        state = self.hass.states.get(self.person)
+        if state is not None and state.state not in NOT_A_PLACE:
+            self._where = state.state
         self._unsubs = [
             async_track_state_change_event(self.hass, [self.todo], self._on_todo_change),
             async_track_state_change_event(self.hass, [self.person], self._on_person_change),
@@ -76,6 +85,14 @@ class NudgeEngine:
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
+        for listener in self._listeners:
+            listener()
+
+    @callback
+    def async_add_listener(self, listener) -> Any:
+        """Call listener() whenever the reminders change. Returns a remover."""
+        self._listeners.append(listener)
+        return lambda: self._listeners.remove(listener)
 
     # -- task list -------------------------------------------------------
 
@@ -102,7 +119,7 @@ class NudgeEngine:
             uid, summary = item["uid"], item.get("summary", "")
             known = self.reminders.get(uid)
             if known is not None and known.get("summary", summary) == summary:
-                if not known["zones"]:  # the zone may have been added since
+                if known["state"] == WAITING:  # zones may have been added or renamed since
                     known["zones"] = match_zones(known["place"], zones)
                 continue
             # New, or renamed in Google Tasks: (re)parse the title.
@@ -165,15 +182,18 @@ class NudgeEngine:
 
     @callback
     def _on_person_change(self, event: Event) -> None:
-        old, new = event.data.get("old_state"), event.data.get("new_state")
-        if old is None or new is None or old.state == new.state:
+        new = event.data.get("new_state")
+        if new is None or new.state in NOT_A_PLACE:
+            return  # keep the last real place until the phone is back
+        before, self._where = self._where, new.state
+        if before is None or before == new.state:
             return
         for uid, rem in self.reminders.items():
             if rem["state"] != WAITING or not rem["zones"]:
                 continue
             names = {self._zone_state(z) for z in rem["zones"]}
-            arrived = new.state in names and old.state not in names
-            left = old.state in names and new.state not in names
+            arrived = new.state in names and before not in names
+            left = before in names and new.state not in names
             if (rem["event"] == "arrive" and arrived) or (rem["event"] == "leave" and left):
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
