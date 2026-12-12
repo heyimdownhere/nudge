@@ -53,6 +53,7 @@ content: >
 
 ## Install
 1. Needs: Home Assistant reachable from outside your home, the Companion app on your phone with location on, and the **Google Tasks** integration set up for the list Gemini uses (usually *My Tasks*).
+   Home Assistant only fetches Google Tasks every 30 minutes, so Nudge asks it to fetch the one chosen list every 5 minutes and whenever you arrive or leave somewhere (about 300–350 Google API calls a day; the free Tasks API allows far more).
 2. Make zones for your places (Settings → Areas, labels & zones → Zones). Name them so they contain the word you'll say: `Work`, `Gym`, `Train - Central`, `Train - Westfield`.
 3. Install Nudge: HACS → ⋮ → Custom repositories → `https://github.com/heyimdownhere/nudge` (Integration), or copy `custom_components/nudge` into your config folder. Restart.
 4. Settings → Devices & services → Add integration → **Nudge**. Pick the task list and the person; Nudge then suggests their phone.

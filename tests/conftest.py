@@ -22,6 +22,10 @@ class FakeWorld:
         self.items: list[dict[str, Any]] = []
         self.sent: list[dict[str, Any]] = []
         self.updated: list[dict[str, Any]] = []
+        # What Google has. None = same as items (HA's copy). Set it to model a task
+        # Google has but HA hasn't fetched yet; a refresh copies it into items.
+        self.google: list[dict[str, Any]] | None = None
+        self.refreshes = 0
 
     @property
     def shown(self) -> list[dict[str, Any]]:
@@ -46,12 +50,18 @@ async def world(hass: HomeAssistant) -> FakeWorld:
         if call.data.get("status") == "completed":
             w.items = [i for i in w.items if i["uid"] != call.data["item"]]
 
+    async def update_entity(call: ServiceCall):
+        w.refreshes += 1
+        if w.google is not None:
+            w.items = [dict(i) for i in w.google]
+
     async def notify(call: ServiceCall):
         w.sent.append(dict(call.data))
 
     # Replace the real todo services with fakes standing in for Google Tasks.
     hass.services.async_register("todo", "get_items", get_items, supports_response=SupportsResponse.ONLY)
     hass.services.async_register("todo", "update_item", update_item)
+    hass.services.async_register("homeassistant", "update_entity", update_entity)
     hass.services.async_register("notify", "mobile_app_s25ultra", notify)
     hass.services.async_register("notify", "mobile_app_galaxy_watch7", notify)
 

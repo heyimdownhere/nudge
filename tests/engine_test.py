@@ -273,3 +273,21 @@ async def test_diagnostics(hass, world):
     entry = await setup(hass, world, [{"uid": "g", "summary": "Buy milk when I get to the gym"}])
     diag = await async_get_config_entry_diagnostics(hass, entry)
     assert diag["reminders"]["g"]["zones"] == ["zone.gym"] and diag["person_state"] == "not_home"
+
+
+
+async def test_task_said_just_before_arriving(hass, world):
+    await setup(hass, world, [])
+    world.google = [{"uid": "j", "summary": "Buy milk when I get to the gym"}]  # Google has it, HA not yet
+    await move(hass, "Gym")
+    assert world.refreshes >= 1
+    assert [n["message"] for n in world.shown] == ["Buy milk"]
+
+
+async def test_refreshes_google_every_5_minutes(hass, world, freezer):
+    at_local(freezer, 12)
+    await setup(hass, world, [])
+    start = world.refreshes
+    for _ in range(12):  # one hour in 5-minute steps
+        await later(hass, freezer, 5)
+    assert 11 <= world.refreshes - start <= 13

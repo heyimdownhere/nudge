@@ -29,6 +29,7 @@ from .const import (
     DEFAULT_SNOOZE,
     DOMAIN,
     PRIORITY,
+    REFRESH,
     RESYNC,
     TICK,
     conf_repeat,
@@ -66,6 +67,7 @@ class NudgeEngine:
         self.reminders: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
         self._last_sync: datetime | None = None
+        self._last_refresh: datetime | None = None
         self._where: str | None = None  # last real place of the person
         self._listeners: list = []  # entities to refresh when reminders change
 
@@ -196,12 +198,17 @@ class NudgeEngine:
         before, self._where = self._where, new.state
         if before is None or before == new.state:
             return
+        self.hass.async_create_task(self._handle_move(before, new.state))
+
+    async def _handle_move(self, before: str, now_at: str) -> None:
+        """Fetch the newest tasks first, so one said just before arriving counts too."""
+        await self.async_refresh()
         for uid, rem in self.reminders.items():
             if rem["state"] != WAITING or not rem["zones"]:
                 continue
             names = {self._zone_state(z) for z in rem["zones"]}
-            arrived = new.state in names and before not in names
-            left = before in names and new.state not in names
+            arrived = now_at in names and before not in names
+            left = before in names and now_at not in names
             if (rem["event"] == "arrive" and arrived) or (rem["event"] == "leave" and left):
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
@@ -218,10 +225,24 @@ class NudgeEngine:
                     continue
                 rem["next_at"] = None  # _fire sets the next one; avoids double fires
                 self.hass.async_create_task(self._fire(uid))
-        # The Google Tasks list only changes state when its open count does,
-        # so also re-read it now and then (catches edits and renames).
-        if self._last_sync is None or now - self._last_sync >= RESYNC:
+        # The todo entity only changes state when its open count does, so also
+        # re-read it now and then (catches edits and renames), and now and then
+        # have Google fetched again (see REFRESH).
+        if self._last_refresh is None or now - self._last_refresh >= REFRESH:
+            self.hass.async_create_task(self.async_refresh())
+        elif self._last_sync is None or now - self._last_sync >= RESYNC:
             self.hass.async_create_task(self.async_sync())
+
+    async def async_refresh(self) -> None:
+        """Ask the list's integration to fetch from Google now, then sync."""
+        self._last_refresh = dt_util.utcnow()
+        try:
+            await self.hass.services.async_call(
+                "homeassistant", "update_entity", {"entity_id": self.todo}, blocking=True
+            )
+        except Exception:  # offline, or the list doesn't support it: use what we have
+            _LOGGER.debug("Could not refresh %s", self.todo, exc_info=True)
+        await self.async_sync()
 
     @callback
     def _on_action(self, event: Event) -> None:
