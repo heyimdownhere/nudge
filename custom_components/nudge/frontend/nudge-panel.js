@@ -45,8 +45,11 @@ class NudgePanel extends HTMLElement {
     this._hass = hass;
     if (!this._built) this._build();
     if (this._menu) this._menu.hass = hass;
-    if (hass.states !== this._lastStates) {
-      this._lastStates = hass.states;
+    // Redraw only when a Nudge sensor changed: hass is set on every state change anywhere
+    // in HA, and redrawing then would cut a swipe or a tap short.
+    const sig = this._sensors().map((s) => `${s.entity_id}@${s.last_updated}`).join("|");
+    if (sig !== this._lastSig) {
+      this._lastSig = sig;
       this._render();
     }
     if (!this._pickChecked) {
@@ -93,11 +96,15 @@ class NudgePanel extends HTMLElement {
   async _act(uid, service) {
     if (!uid || this._busy.has(uid)) return;
     if (service === "map") return this._openMap(uid);
+    const item = this._item(uid);
     this._busy.add(uid);
     this._render();
     try {
       await this._hass.callService("nudge", service, { uid });
-      if (service === "done") this._gone.add(uid);
+      if (service === "done") {
+        this._gone.add(uid);
+        if (item) this._undoToast(item);
+      }
     } catch (err) {
       this._toast(`Couldn't ${service === "done" ? "tick that off" : "snooze that"}: ${err.message || err}`);
     } finally {
@@ -291,6 +298,91 @@ class NudgePanel extends HTMLElement {
     }
   }
 
+  // Swipe a reminder left or right to tick it off (same as Done, with Undo). Pointer events
+  // cover touch and mouse; touch-action: pan-y leaves vertical scrolling to the browser.
+  _swipeSetup(content) {
+    const end = (commit) => {
+      const s = this._swipe;
+      if (!s) return;
+      this._swipe = null;
+      if (s.horizontal) this._swallowClick = true;
+      const front = s.front;
+      front.style.transition = "transform .2s ease-out";
+      if (commit) {
+        front.style.transform = `translateX(${s.dx < 0 ? -110 : 110}%)`;
+        setTimeout(() => this._act(s.uid, "done"), 180);
+      } else {
+        front.style.transform = "";
+        s.el.classList.remove("armed", "left", "right");
+      }
+      if (this._renderAfterSwipe && !commit) {
+        this._renderAfterSwipe = false;
+        setTimeout(() => this._render(), 220);
+      }
+    };
+    content.addEventListener("pointerdown", (e) => {
+      const el = e.target.closest("[data-swipe]");
+      if (!el || this._busy.has(el.dataset.swipe) || (e.pointerType === "mouse" && e.button !== 0)) return;
+      this._swallowClick = false;
+      this._swipe = { el, front: el.querySelector(".swipe-front"), uid: el.dataset.swipe, x0: e.clientX, y0: e.clientY, dx: 0, horizontal: null, id: e.pointerId };
+    });
+    content.addEventListener("pointermove", (e) => {
+      const s = this._swipe;
+      if (!s || e.pointerId !== s.id) return;
+      const dx = e.clientX - s.x0;
+      const dy = e.clientY - s.y0;
+      if (s.horizontal === null) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        s.horizontal = Math.abs(dx) > Math.abs(dy) * 1.2;
+        if (!s.horizontal) return void (this._swipe = null); // a scroll: let it be
+        s.el.setPointerCapture?.(e.pointerId);
+        s.front.style.transition = "none";
+      }
+      s.dx = dx;
+      s.front.style.transform = `translateX(${dx}px)`;
+      s.el.classList.toggle("left", dx < 0);
+      s.el.classList.toggle("right", dx > 0);
+      s.el.classList.toggle("armed", Math.abs(dx) > s.el.offsetWidth * 0.35);
+    });
+    content.addEventListener("pointerup", () => {
+      const s = this._swipe;
+      end(!!(s && s.horizontal && s.el.classList.contains("armed")));
+    });
+    content.addEventListener("pointercancel", () => end(false));
+  }
+
+  _item(uid) {
+    const d = this._data();
+    return [...d.reminding, ...d.noZone, ...d.waiting, ...d.lists].find((i) => i.uid === uid);
+  }
+
+  // "Done" with Undo: undo reopens the task in the list, and Nudge picks it up again
+  // on its next read (a few seconds), as a waiting reminder.
+  _undoToast(item) {
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", {
+        detail: {
+          message: `Done: ${item.text}`,
+          duration: 6000,
+          action: {
+            text: "Undo",
+            action: async () => {
+              try {
+                await this._hass.callService("todo", "update_item", { item: item.uid, status: "needs_action" }, { entity_id: item.todo });
+                this._gone.delete(item.uid);
+                this._render();
+              } catch (err) {
+                this._toast(`Couldn't undo: ${err.message || err}`);
+              }
+            },
+          },
+        },
+        bubbles: true,
+        composed: true,
+      })
+    );
+  }
+
   _toast(message) {
     this.dispatchEvent(new CustomEvent("hass-notification", { detail: { message }, bubbles: true, composed: true }));
   }
@@ -337,7 +429,9 @@ class NudgePanel extends HTMLElement {
       this._filter = this._filter === tile.dataset.filter ? null : tile.dataset.filter;
       this._render();
     });
+    this._swipeSetup(root.querySelector(".content"));
     root.querySelector(".content").addEventListener("click", (e) => {
+      if (this._swallowClick) return void (this._swallowClick = false); // the end of a swipe, not a tap
       const btn = e.target.closest("[data-uid]");
       if (btn) this._act(btn.dataset.uid, btn.dataset.act);
     });
@@ -345,6 +439,7 @@ class NudgePanel extends HTMLElement {
 
   _render() {
     if (!this._built || !this._hass) return;
+    if (this._swipe) return void (this._renderAfterSwipe = true); // don't yank the row from under a finger
     const d = this._data();
     const root = this.shadowRoot;
     root.querySelector(".add").hidden = !d.todo;
@@ -432,15 +527,15 @@ class NudgePanel extends HTMLElement {
       r.times_reminded > 1 ? `reminded ${r.times_reminded}×` : r.times_reminded === 1 ? "reminded once" : "",
       next !== null && next > 0 ? `again in ${next} min` : "",
     ].filter(Boolean);
-    return `
-      <div class="card hot ${busy ? "busy" : ""} ${esc(r.priority)}">
+    return swipeable(r.uid, `
+      <div class="card hot swipe-front ${busy ? "busy" : ""} ${esc(r.priority)}">
         <div class="hot-text">${prio(r.priority)}${esc(r.text)}</div>
         <div class="meta">${bits.join(" · ")}</div>
         <div class="actions">
           <button class="done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon>Done</button>
           <button class="ghost" data-uid="${esc(r.uid)}" data-act="snooze" ${busy ? "disabled" : ""}><ha-icon icon="mdi:alarm-snooze"></ha-icon>${esc(r.snooze)} min</button>
         </div>
-      </div>`;
+      </div>`, "card-swipe");
   }
 
   _placeBlock(place, rs, kind) {
@@ -450,12 +545,12 @@ class NudgePanel extends HTMLElement {
         const busy = this._busy.has(r.uid);
         const trigger =
           kind !== "waiting" ? "" : `<span class="when ${r.when}"><ha-icon icon="${r.when === "leave" ? "mdi:logout" : "mdi:login"}"></ha-icon>${r.when === "leave" ? "on leaving" : "on arrival"}</span>`;
-        return `
-          <div class="row ${busy ? "busy" : ""}">
+        return swipeable(r.uid, `
+          <div class="row swipe-front ${busy ? "busy" : ""}">
             <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
             <div class="row-text">${prio(r.priority)}${esc(r.text)}</div>
             ${trigger}
-          </div>`;
+          </div>`);
       })
       .join("");
     return `
@@ -524,6 +619,13 @@ function ringGeoJson(lngLat, meters) {
     ring.push([lng + dLng * Math.cos(a), lat + dLat * Math.sin(a)]);
   }
   return { type: "Feature", geometry: { type: "Polygon", coordinates: [ring] } };
+}
+
+// A reminder that can be swiped away: a coloured "Done" layer under the sliding front.
+function swipeable(uid, front, extra = "") {
+  return `<div class="swipe ${extra}" data-swipe="${esc(uid)}">
+    <div class="swipe-bg"><span class="sb-l"><ha-icon icon="mdi:check-circle"></ha-icon>Done</span><span class="sb-r">Done<ha-icon icon="mdi:check-circle"></ha-icon></span></div>
+    ${front}</div>`;
 }
 
 function groupBy(items) {
@@ -649,6 +751,20 @@ h2 {
 .done { background: var(--nudge-green); color: #04220f; }
 .ghost { background: transparent; color: var(--text); border-color: var(--line) !important; }
 .busy { opacity: .45; pointer-events: none; }
+
+.swipe { position: relative; overflow: hidden; }
+.swipe-front { position: relative; touch-action: pan-y; will-change: transform; }
+.row.swipe-front { background: var(--card); }
+.card-swipe { border-radius: var(--radius); margin-bottom: 10px; }
+.card-swipe > .card { margin-bottom: 0; }
+.swipe-bg {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: space-between; padding: 0 20px;
+  background: rgba(47,211,107,.35); color: #04220f; font-weight: 700; font-size: 14px; transition: background .15s;
+}
+.swipe-bg span { display: inline-flex; align-items: center; gap: 6px; opacity: 0; transition: opacity .15s; }
+.swipe.right .sb-l, .swipe.left .sb-r { opacity: .7; }
+.swipe.armed .swipe-bg { background: var(--nudge-green); }
+.swipe.armed span { opacity: 1; }
 
 .place { padding: 4px 0; }
 .place + .place { border-top: 1px solid var(--line); }

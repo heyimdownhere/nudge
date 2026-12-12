@@ -135,6 +135,7 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 - **Reminding now** at the top, with **Done** and **Snooze** buttons (they also clear the phone notification).
 - **Needs a place**: reminders for places without a zone, with **Pick on map** (the OpenStreetMap guess is pre-pinned when there is one; the zone size from Nudge's settings is drawn around the pin).
 - **Waiting**, grouped by place (Home first), showing arrive or leave; and your **place lists** (Costco, Hy-Vee, ...). Tap a circle to tick one off.
+- **Swipe** a reminder left or right to tick it off. The Done message has **Undo** (it reopens the task).
 - **The three counts at the top** are filters: tap one to show only that group, tap it again for everything.
 - **Quick add**: type it as you would say it ("Buy milk when I get home", "Batteries at Costco"); it goes into your task list, and Nudge reads it from there like any other task.
 
