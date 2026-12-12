@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
+  <title>Say "Hey Google, remind me to buy batteries when I get to Costco"; Gemini saves it to Google Tasks; when you arrive at Costco, Nudge notifies you until you tap Done.</title>
+  <defs>
+    <linearGradient id="arc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF453A"/><stop offset="1" stop-color="#FFB547"/></linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9A9EA6"/></marker>
+  </defs>
+  <rect width="1200" height="440" rx="28" fill="#000"/>
+
+  <!-- 1 · Say it -->
+  <g transform="translate(40 40)">
+    <rect width="340" height="320" rx="20" fill="#111214"/>
+    <circle cx="70" cy="232" r="28" fill="#2C2D33"/>
+    <path d="M22 312c0-32 22-52 48-52s48 20 48 52z" fill="#2C2D33"/>
+    <path d="M24 30h292a16 16 0 0 1 16 16v118a16 16 0 0 1-16 16H118l-34 30 6-30H24a16 16 0 0 1-16-16V46a16 16 0 0 1 16-16z" fill="#F2F3F5"/>
+    <text x="34" y="74" font-size="21" font-weight="700" fill="#111214">“Hey Google, remind</text>
+    <text x="34" y="104" font-size="21" font-weight="700" fill="#111214">me to buy batteries</text>
+    <text x="34" y="134" font-size="21" font-weight="700" fill="#111214">when I get to</text>
+    <text x="34" y="164" font-size="21" font-weight="700" fill="#111214">Costco.”</text>
+    <g fill="#30D158"><rect x="160" y="246" width="10" height="26" rx="5"/><rect x="178" y="234" width="10" height="50" rx="5"/><rect x="196" y="242" width="10" height="34" rx="5"/><rect x="214" y="252" width="10" height="14" rx="5"/></g>
+  </g>
+  <text x="56" y="402" font-size="20" font-weight="700" fill="#F2F3F5">1 · Say it</text>
+  <text x="56" y="426" font-size="15" fill="#9A9EA6">to Google / Gemini, like any reminder</text>
+
+  <path d="M392 200h40" stroke="#9A9EA6" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow)"/>
+
+  <!-- 2 · Google Tasks -->
+  <g transform="translate(440 40)">
+    <rect width="320" height="320" rx="20" fill="#111214"/>
+    <text x="26" y="50" font-size="15" font-weight="700" fill="#9A9EA6" letter-spacing="2">GOOGLE TASKS · MY TASKS</text>
+    <rect x="18" y="74" width="284" height="92" rx="14" fill="#1C1D21"/>
+    <circle cx="48" cy="104" r="12" fill="none" stroke="#9A9EA6" stroke-width="3"/>
+    <text x="72" y="110" font-size="19" font-weight="600" fill="#F2F3F5">Buy batteries when</text>
+    <text x="72" y="138" font-size="19" font-weight="600" fill="#F2F3F5">I get to Costco</text>
+    <rect x="18" y="182" width="284" height="56" rx="14" fill="#1C1D21" opacity=".55"/>
+    <circle cx="48" cy="210" r="12" fill="none" stroke="#4A4C54" stroke-width="3"/>
+    <text x="72" y="216" font-size="18" fill="#6B6E76">Call the dentist</text>
+    <text x="26" y="282" font-size="15" fill="#9A9EA6">Nudge spots the place,</text>
+    <text x="26" y="304" font-size="15" fill="#9A9EA6">leaves plain to-dos alone.</text>
+  </g>
+  <text x="456" y="402" font-size="20" font-weight="700" fill="#F2F3F5">2 · Gemini saves it</text>
+  <text x="456" y="426" font-size="15" fill="#9A9EA6">Nudge picks it up within 2 minutes</text>
+
+  <path d="M772 200h40" stroke="#9A9EA6" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow)"/>
+
+  <!-- 3 · Notification -->
+  <g transform="translate(820 40)">
+    <rect width="340" height="320" rx="20" fill="#111214"/>
+    <rect x="16" y="56" width="308" height="196" rx="20" fill="#1C1D21"/>
+    <rect x="34" y="74" width="34" height="34" rx="8" fill="#000" stroke="#26272C" stroke-width="2"/>
+    <path d="M51 79c-6 0-11 5-11 11 0 8 11 19 11 19s11-11 11-19c0-6-5-11-11-11z" fill="#30D158"/>
+    <text x="80" y="97" font-size="15" fill="#9A9EA6">Nudge · now</text>
+    <text x="34" y="140" font-size="21" font-weight="700" fill="#F2F3F5">📍 Arrived at Costco</text>
+    <text x="34" y="170" font-size="19" fill="#F2F3F5">Buy batteries</text>
+    <rect x="34" y="194" width="128" height="40" rx="20" fill="#30D158"/>
+    <text x="98" y="220" font-size="17" font-weight="700" fill="#00210D" text-anchor="middle">✅ Done</text>
+    <rect x="174" y="194" width="132" height="40" rx="20" fill="#26272C"/>
+    <text x="240" y="220" font-size="17" font-weight="600" fill="#F2F3F5" text-anchor="middle">⏰ 15 min</text>
+    <g fill="none" stroke="url(#arc)" stroke-width="5" stroke-linecap="round">
+      <path d="M8 120q-10 34 0 68"/><path d="M332 120q10 34 0 68"/></g>
+    <text x="26" y="290" font-size="15" fill="#9A9EA6">Repeats until you tap Done,</text>
+    <text x="26" y="312" font-size="15" fill="#9A9EA6">which ticks it off in Google Tasks.</text>
+  </g>
+  <text x="836" y="402" font-size="20" font-weight="700" fill="#F2F3F5">3 · You arrive, Nudge nudges</text>
+  <text x="836" y="426" font-size="15" fill="#9A9EA6">on your phone and watch</text>
+</svg>

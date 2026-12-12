@@ -6,9 +6,11 @@
 
 Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Google Tasks. Nudge sees it, waits until you get home, then notifies your phone and watch, and keeps reminding you until you tap **Done**. Tapping Done ticks the task off in Google Tasks too.
 
+![Say "Hey Google, remind me to buy batteries when I get to Costco". Gemini saves it to Google Tasks. When you arrive at Costco, Nudge notifies you until you tap Done.](docs/img/how-it-works.svg)
+
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.2, installed on a real Home Assistant; first real-phone test pending.** Parser, engine and setup are covered by tests that run inside a test Home Assistant.
+> **Status: 0.4, running on a real Home Assistant with Google Tasks.** Parser, engine, setup, the Claude fallback and auto zones are covered by tests that run inside a test Home Assistant.
 
 ## What you can say
 | You say | Nudge does |
@@ -45,6 +47,8 @@ Settings → Devices & services → Nudge → **Configure**:
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
 
 ## Places without a zone
+![No zone for Costco yet: Nudge finds it on OpenStreetMap and asks "Where is Costco?" with Use it or I'm here now. Either button creates a normal zone.](docs/img/where-is.svg)
+
 When a reminder names a place you have no zone for, Nudge searches **OpenStreetMap** (free) for it within 30 km of home and picks the closest match, preferring an exact name ("Costco" over "Costco Gasoline"). Your phone asks:
 
 > **📍 Where is Costco?** Closest match: Costco, 1430 South Ashland Avenue, 2.1 mi from home. Save it as the "Costco" zone?  

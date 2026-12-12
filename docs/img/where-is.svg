@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 380" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif">
+  <title>No zone for Costco yet: Nudge finds it on OpenStreetMap and asks "Where is Costco?" with Use it or I'm here now; either creates a zone.</title>
+  <defs>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9A9EA6"/></marker>
+  </defs>
+  <rect width="1200" height="380" rx="28" fill="#000"/>
+
+  <!-- the question -->
+  <g transform="translate(40 40)">
+    <rect width="560" height="260" rx="20" fill="#111214"/>
+    <rect x="16" y="16" width="528" height="228" rx="20" fill="#1C1D21"/>
+    <rect x="34" y="34" width="34" height="34" rx="8" fill="#000" stroke="#26272C" stroke-width="2"/>
+    <path d="M51 39c-6 0-11 5-11 11 0 8 11 19 11 19s11-11 11-19c0-6-5-11-11-11z" fill="#30D158"/>
+    <text x="80" y="57" font-size="15" fill="#9A9EA6">Nudge · now · tap to see it on a map</text>
+    <text x="34" y="104" font-size="22" font-weight="700" fill="#F2F3F5">📍 Where is Costco?</text>
+    <text x="34" y="136" font-size="17" fill="#C9CCD2">For “Buy batteries”. Closest match: Costco,</text>
+    <text x="34" y="160" font-size="17" fill="#C9CCD2">1430 South Ashland Avenue, 2.1 mi from home.</text>
+    <rect x="34" y="182" width="150" height="42" rx="21" fill="#30D158"/>
+    <text x="109" y="209" font-size="17" font-weight="700" fill="#00210D" text-anchor="middle">✅ Use it</text>
+    <rect x="196" y="182" width="190" height="42" rx="21" fill="#26272C"/>
+    <text x="291" y="209" font-size="17" font-weight="600" fill="#F2F3F5" text-anchor="middle">📍 I'm here now</text>
+  </g>
+  <text x="56" y="340" font-size="20" font-weight="700" fill="#F2F3F5">No zone yet? Nudge looks it up</text>
+  <text x="56" y="364" font-size="15" fill="#9A9EA6">on OpenStreetMap near home, and asks once per place</text>
+
+  <path d="M612 170h40" stroke="#9A9EA6" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow2)"/>
+
+  <!-- the zone on a map -->
+  <g transform="translate(660 40)">
+    <rect width="500" height="260" rx="20" fill="#111214"/>
+    <g stroke="#1F2024" stroke-width="10" stroke-linecap="round">
+      <path d="M0 70h500"/><path d="M0 190h500"/><path d="M120 0v260"/><path d="M360 0v260"/><path d="M200 260L460 0" stroke-width="7"/></g>
+    <circle cx="250" cy="130" r="78" fill="#30D158" opacity=".16" stroke="#30D158" stroke-width="3" stroke-dasharray="10 8"/>
+    <path d="M250 74c-22 0-40 17-40 40 0 30 40 74 40 74s40-44 40-74c0-23-18-40-40-40z" fill="#30D158"/>
+    <circle cx="250" cy="114" r="14" fill="#111214"/>
+    <rect x="300" y="186" width="176" height="52" rx="12" fill="#1C1D21"/>
+    <text x="316" y="210" font-size="16" font-weight="700" fill="#F2F3F5">Zone “Costco”</text>
+    <text x="316" y="230" font-size="14" fill="#9A9EA6">150 m · edit any time</text>
+  </g>
+  <text x="676" y="340" font-size="20" font-weight="700" fill="#F2F3F5">Either button saves a normal zone</text>
+  <text x="676" y="364" font-size="15" fill="#9A9EA6">“I'm here now” also reminds you on the spot</text>
+</svg>
