@@ -59,6 +59,18 @@ class ParseTest(unittest.TestCase):
         self.check("Pick up gas when I get home", "Pick up gas", "home")  # "as" inside "gas"
         self.check("Get stamps when I get to Mike's work", "Get stamps", "mike's work")
 
+    def test_gemini_rewrites_without_i(self):
+        # What Gemini actually saved on 2026-12-12 for "remind me to test Nudge when I leave home"
+        self.check("Test Nudge when leaving home", "Test Nudge", "home", event="leave")
+        self.check("Buy milk upon arriving home", "Buy milk", "home")
+        self.check("Buy milk when arriving at the gym", "Buy milk", "gym")
+        self.check("Buy milk when getting home", "Buy milk", "home")
+        self.check("Buy milk when getting back", "Buy milk", "home")
+        self.check("Buy milk when at the gym", "Buy milk", "gym")
+        self.check("Buy milk when back home", "Buy milk", "home")
+        self.check("Buy milk on leaving work", "Buy milk", "work", event="leave")
+        self.check("Lock the door before leaving the house", "Lock the door", "home", event="leave")
+
     def test_not_a_location_reminder(self):
         for title in ("Buy milk", "Call mum tomorrow at 6", "when I get home", "Buy milk when I"):
             self.assertIsNone(parser.parse(title), title)

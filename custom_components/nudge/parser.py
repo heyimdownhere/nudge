@@ -19,15 +19,19 @@ PLACE_SYNONYMS: dict[str, tuple[str, ...]] = {
     "train": ("train", "the train", "station", "the station", "train station", "the train station"),
 }
 
-_WHEN = r"(?:when|once|as soon as|after|as|(?:the\s+)?next\s+time)"
+_WHEN = r"(?:when|once|as soon as|after|as|upon|on|(?:the\s+)?next\s+time)"
+# Gemini rewrites what you say, often without "I": "Test Nudge when leaving home",
+# "...upon arriving at work", "...when at the gym". Both forms are accepted.
 _ARRIVE = (
     rf"{_WHEN}\s+"
-    r"(?:(?:i|we)\s+(?:get|arrive|am|are|reach)|i['’]m|we['’]re)"
+    r"(?:(?:i|we)\s+(?:get|arrive|am|are|reach)|i['’]m|we['’]re"
+    r"|(?:arriving|getting|reaching|coming)|(?=(?:at|back|home)\b))"
     r"\s*(?:back\b\s*)?(?:(?:to|at|in)\b)?"
 )
 _LEAVE = (
-    r"(?:when|once|as soon as|before|as|(?:the\s+)?next\s+time)\s+"
-    r"(?:(?:i|we)\s+(?:leave|get out of|head out of)|(?:i['’]m|i\s+am|we['’]re|we\s+are)\s+leaving)"
+    r"(?:when|once|as soon as|before|after|as|upon|on|(?:the\s+)?next\s+time)\s+"
+    r"(?:(?:i|we)\s+(?:leave|get out of|head out of)|(?:i['’]m|i\s+am|we['’]re|we\s+are)\s+leaving"
+    r"|leaving|exiting|getting out of|heading out of)"
 )
 # Said after the place, not part of it: "when I get home tonight".
 _TIME_TAIL = re.compile(

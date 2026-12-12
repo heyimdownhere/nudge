@@ -16,6 +16,7 @@ Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhe
 | "…**when I get to the gym**" | Any zone named *gym* |
 | "…**when I get to the train**" / "…the station" | **Every** zone named *train* or *station*, so one reminder covers all your stations |
 | "…**when I leave** work" / "…**as I leave** work" / "…when I'm **leaving** work" | Notifies on leaving instead |
+| Gemini's rewrites: "…**when leaving** home", "…**upon arriving at** work", "…**when at** the gym" | Same as above (Gemini often drops the "I") |
 | "…when I get to **Tesco**" | Any zone with *Tesco* in its name (you get a notice if there isn't one) |
 | "…**next time I'm at** Costco" | Same as "when I get to" |
 | "**Urgent**: …" / "…, **important**" / "…, **low priority**" | Sets the priority (below) |
