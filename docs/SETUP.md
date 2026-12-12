@@ -158,8 +158,9 @@ Developer tools → Actions → `conversation.process`) with *what's on my Costc
 | Reminder shows "no zone" | No zone matches the place | Answer the "📍 Where is …?" notification, or add a zone with that word in its name |
 | Gemini says it can't do location reminders | Gemini doesn't know about Nudge | Ignore it; check the task was saved |
 | A plain task became a reminder, or the other way round | Unusual wording | Rename the task in Google Tasks; with a Claude key, check the log |
+| "Use it" or "I'm here now" does nothing | Before 0.5.2: Home Assistant 2026.12 moved its zone list | Update Nudge; a failure now also shows as a ⚠️ Nudge notification and in the log |
 
-**Logs:** Settings → Devices & services → Nudge → ⋮ → **Download diagnostics** has the
+**Logs:** problems also appear as warnings in Home Assistant's log (Settings → System → Logs, search "nudge"). Settings → Devices & services → Nudge → ⋮ → **Download diagnostics** has the
 last 300 entries: tasks the rules couldn't read, Claude's answers with their cost,
 place searches and zones created. The sensor's `recent_rule_misses` attribute shows the
 latest 10, and Home Assistant's log gets a warning whenever Claude finds a reminder the

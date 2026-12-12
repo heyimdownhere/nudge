@@ -166,3 +166,35 @@ async def test_unanswered_question_shown_again_after_restart(hass, world, zones,
     asks = [n for n in world.shown if n["title"] == "📍 Where is Costco?"]
     assert len(asks) == 2 and asks[1]["data"]["alert_once"] is True
     assert fake_openstreetmap.queries == ["costco"]  # shown again from the stored result, no new search
+
+
+
+async def test_repeated_taps_make_one_zone(hass, world, zones, fake_openstreetmap):
+    """A real phone delivered each tap 8 times; both buttons may be tapped too."""
+    import asyncio
+
+    fake_openstreetmap.found = COSTCO
+    await setup(hass, world, [{"uid": "c", "summary": "Buy batteries when I get to Costco"}])
+    await move(hass, "not_home", latitude=41.8, longitude=-87.6)
+    for action in ["NUDGE_ZONE_USE::c"] * 8 + ["NUDGE_ZONE_HERE::c"] * 8:
+        hass.bus.async_fire("mobile_app_notification_action", {"action": action})
+    await hass.async_block_till_done()
+    costco = [s for s in hass.states.async_all("zone") if s.name.startswith("Costco")]
+    assert [s.name for s in costco] == ["Costco"]
+    assert costco[0].attributes["latitude"] == 41.95  # the first tap (Use it) won
+
+
+async def test_zone_list_from_2026_12(hass, zones):
+    """HA 2026.12 keeps the zone list in a ZoneData wrapper (.storage_collection)."""
+    from types import SimpleNamespace
+
+    real = hass.data["zone"]
+    collection = getattr(real, "storage_collection", real)
+    hass.data["zone"] = SimpleNamespace(storage_collection=collection)
+    try:
+        assert places.zone_collection(hass) is collection
+        assert await places.async_create_zone(hass, "Costco", 41.95, -87.71, 150) == "Costco"
+        await hass.async_block_till_done()
+        assert any(s.name == "Costco" for s in hass.states.async_all("zone"))
+    finally:
+        hass.data["zone"] = real

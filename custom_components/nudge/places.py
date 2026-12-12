@@ -106,21 +106,35 @@ def _rank(found: Found, query: str) -> tuple[bool, float]:
 
 
 def zone_collection(hass: HomeAssistant) -> Any:
-    """Home Assistant's zone list (the one Settings -> Zones edits), or None."""
-    return hass.data.get("zone")
+    """Home Assistant's zone list (the one Settings -> Zones edits), or None.
+
+    Up to 2026.11 hass.data["zone"] is that list itself; from 2026.12 it is a
+    ZoneData holding it as .storage_collection. Both are handled.
+    """
+    data = hass.data.get("zone")
+    if data is not None and hasattr(data, "storage_collection"):
+        return data.storage_collection
+    return data
 
 
-async def async_create_zone(hass: HomeAssistant, name: str, latitude: float, longitude: float, radius: float) -> str | None:
-    """Create a normal zone. Returns its name, or None if zones can't be created here."""
+class ZoneError(Exception):
+    """A zone couldn't be created; the message says why."""
+
+
+async def async_create_zone(hass: HomeAssistant, name: str, latitude: float, longitude: float, radius: float) -> str:
+    """Create a normal zone and return its name. Raises ZoneError if it can't."""
     collection = zone_collection(hass)
     if collection is None or not hasattr(collection, "async_create_item"):
-        _LOGGER.warning("Can't create zones: Home Assistant's zone list isn't available")
-        return None
+        found = type(hass.data.get("zone")).__name__
+        raise ZoneError(f"Home Assistant's zone list wasn't where Nudge looks (found {found})")
     taken = {s.name.lower() for s in hass.states.async_all("zone")}
     final, n = name, 2
     while final.lower() in taken:  # "Costco" exists elsewhere: "Costco 2"
         final, n = f"{name} {n}", n + 1
-    await collection.async_create_item(
-        {"name": final, "latitude": latitude, "longitude": longitude, "radius": radius, "icon": "mdi:map-marker-radius"}
-    )
+    try:
+        await collection.async_create_item(
+            {"name": final, "latitude": latitude, "longitude": longitude, "radius": radius, "icon": "mdi:map-marker-radius"}
+        )
+    except Exception as err:
+        raise ZoneError(f"Home Assistant refused the zone: {err}") from err
     return final

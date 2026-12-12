@@ -105,7 +105,7 @@ async def test_error_logged_and_retried_after_an_hour(hass, world, fake_claude, 
     fake_claude.answers[PLAIN] = ClaudeError("could not reach the Claude API")
     entry = await setup(hass, world, [{"uid": "p", "summary": PLAIN}], options={"claude_api_key": "k"})
     e = eng(hass, entry)
-    assert [x["event"] for x in e.claude.log] == ["rule_miss", "claude_error"]
+    assert [x["event"] for x in e.claude.log] == ["rule_miss", "problem", "claude_error"]  # problem: also in the HA log
     assert e.claude.log[-1]["error"] == "could not reach the Claude API"
     await e.async_sync()
     await hass.async_block_till_done()

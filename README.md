@@ -122,6 +122,12 @@ The built-in rules always go first: free, instant and offline. When they can't r
 - Privacy: only the titles of tasks the rules can't read are sent to Anthropic. The API key is stored in Home Assistant and left out of diagnostics.
 - No key, or a cap of 0, means rules only. If the API is unreachable, Nudge logs it, keeps working on rules, and retries an hour later.
 
+## When something goes wrong
+Every error or warning goes three places, so nothing fails silently:
+- **Home Assistant's log**, as a warning: at most once an hour per kind of problem, with a count of repeats, so it can't flood the log.
+- **Nudge's log**: Download diagnostics has every problem and when it was resolved; the sensor's `problems` attribute shows the last 5.
+- **Your phone**, for problems that change what you see: a zone that couldn't be created, the task list unreadable for 10 minutes, the Claude key rejected, voice sentences unavailable. Once per problem; the notification clears itself when the problem is resolved.
+
 ## Dashboard
 Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:
 ```yaml

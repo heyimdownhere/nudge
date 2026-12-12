@@ -123,7 +123,9 @@ def async_register(hass: HomeAssistant, engine: NudgeEngine) -> CALLBACK_TYPE | 
 
         manager = get_agent_manager(hass)
     except Exception:  # conversation not loaded, or its internals moved
-        _LOGGER.warning("Assist isn't available; Nudge's voice sentences are off", exc_info=True)
+        engine.problems.report(
+            "voice", "Home Assistant's Assist isn't available, so Nudge's voice sentences are off", notify=True
+        )
         return None
     assist = NudgeAssist(engine)
     undo = [

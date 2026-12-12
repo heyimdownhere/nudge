@@ -76,4 +76,9 @@ class NudgeRemindersSensor(SensorEntity):
             "claude_calls_today": claude.today.get("calls", 0) if claude.today.get("date") else 0,
             "claude_cost_today_usd": claude.today.get("cost_usd", 0.0),
             "recent_rule_misses": recent,
+            "problems": [
+                {k: e.get(k) for k in ("at", "event", "kind", "message") if e.get(k) is not None}
+                for e in claude.log
+                if e["event"] in ("problem", "problem_resolved")
+            ][-5:],
         }

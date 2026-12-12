@@ -51,6 +51,7 @@ from .const import (
 )
 from . import places
 from .claude import ClaudeFallback
+from .problems import Problems
 from .parser import match_zones, parse, parse_list_item
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,11 +91,14 @@ class NudgeEngine:
         self.zone_search_km = float(opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))
         self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
         self._list_shown: dict[str, set[str]] = {}  # zone name -> list items in its notification
-        self._asking_where: dict[str, str] = {}  # place -> uid whose notification asks about it
+        self._asking_where: dict[str, str] = {}
+        self._making_zone: set[str] = set()  # places whose zone is being created right now  # place -> uid whose notification asks about it
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self.claude = ClaudeFallback(
             hass, entry.entry_id, opts.get(CONF_CLAUDE_KEY, ""), int(opts.get(CONF_CLAUDE_CAP, DEFAULT_CLAUDE_CAP))
         )
+        self.problems = Problems(self)
+        self.claude.problems = self.problems
         self.reminders: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
         self._last_sync: datetime | None = None
@@ -162,9 +166,14 @@ class NudgeEngine:
                 blocking=True,
                 return_response=True,
             )
-        except Exception:  # list unavailable, e.g. Google offline
-            _LOGGER.debug("Could not read %s", self.todo, exc_info=True)
+        except Exception as err:  # list unavailable, e.g. Google offline
+            self.problems.report(
+                "tasks_unreadable",
+                f"Can't read the task list {self.todo}: {err or type(err).__name__}. Reminders added meanwhile wait until it's back.",
+                notify_after=timedelta(minutes=10),
+            )
             return
+        self.problems.resolved("tasks_unreadable", f"The task list {self.todo} can be read again.")
         items = (resp or {}).get(self.todo, {}).get("items", [])
         open_uids = {item["uid"] for item in items}
         zones = self._zones()
@@ -335,8 +344,10 @@ class NudgeEngine:
             await self.hass.services.async_call(
                 "homeassistant", "update_entity", {"entity_id": self.todo}, blocking=True
             )
-        except Exception:  # offline, or the list doesn't support it: use what we have
-            _LOGGER.debug("Could not refresh %s", self.todo, exc_info=True)
+        except Exception as err:  # offline, or the list doesn't support it: use what we have
+            self.problems.report("tasks_refresh", f"Couldn't ask Google Tasks for new tasks: {err or type(err).__name__}")
+        else:
+            self.problems.resolved("tasks_refresh")
         await self.async_sync()
 
     @callback
@@ -502,7 +513,7 @@ class NudgeEngine:
             try:
                 found = await places.async_find(self.hass, place, lat, lon, self.zone_search_km)
             except Exception as err:  # offline, rate limited...: fall back to "I'm here now"
-                _LOGGER.warning("OpenStreetMap search for %r failed: %s", place, err)
+                self.problems.report("place_search", f"OpenStreetMap search for {place!r} failed: {err or type(err).__name__}")
                 self.claude.record(event="zone_lookup", place=place, error=str(err) or type(err).__name__)
             else:
                 self.claude.record(
@@ -589,10 +600,28 @@ class NudgeEngine:
         if rem["zones"]:  # answered already (other button, or a zone added meanwhile)
             await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
             return
-        name = await places.async_create_zone(self.hass, _place_name(place), lat, lon, self.zone_radius)
-        if name is None:
-            self.claude.record(event="zone_error", place=place, error="zones can't be created")
+        # One tap arrives several times (8 events per tap seen on a real phone), and
+        # both buttons may be tapped: only the first makes the zone.
+        if place in self._making_zone:
             return
+        self._making_zone.add(place)
+        try:
+            await self._make_zone_once(uid, rem, place, lat, lon, how, fire_now)
+        finally:
+            self._making_zone.discard(place)
+
+    async def _make_zone_once(
+        self, uid: str, rem: dict[str, Any], place: str, lat: float, lon: float, how: str, fire_now: bool
+    ) -> None:
+        try:
+            name = await places.async_create_zone(self.hass, _place_name(place), lat, lon, self.zone_radius)
+        except places.ZoneError as err:
+            self.claude.record(event="zone_error", place=place, error=str(err))
+            self.problems.report(
+                "zone_create", f"Couldn't create the \u201c{_place_name(place)}\u201d zone: {err}", notify=True
+            )
+            return
+        self.problems.resolved("zone_create")
         self.claude.record(event="zone_created", place=place, zone=name, how=how, latitude=round(lat, 5), longitude=round(lon, 5))
         _LOGGER.info("Created zone %r for %r (%s)", name, place, how)
         self._asking_where.pop(place, None)
@@ -621,8 +650,9 @@ class NudgeEngine:
     async def _clear(self, uid: str) -> None:
         await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-{uid}"}})
 
-    async def _notify(self, payload: dict[str, Any]) -> None:
+    async def _notify(self, payload: dict[str, Any], report: bool = True) -> None:
         try:
             await self.hass.services.async_call("notify", self.notify, payload, blocking=False)
-        except Exception:
-            _LOGGER.warning("Could not notify via %s", self.notify, exc_info=True)
+        except Exception as err:
+            if report:  # (a failing notification can't be reported by notification)
+                self.problems.report("notify", f"Couldn't send to notify.{self.notify}: {err or type(err).__name__}", exc=err)

@@ -12,6 +12,7 @@ the Home Assistant log.
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import logging
 from datetime import datetime, timedelta
@@ -69,13 +70,24 @@ SCHEMA = {
 }
 
 
+_anthropic: Any = None
+
+
+async def _load_anthropic(hass: HomeAssistant) -> Any:
+    """Import the anthropic package off the event loop (HA flags imports on it as blocking)."""
+    global _anthropic
+    if _anthropic is None:
+        _anthropic = await hass.async_add_executor_job(importlib.import_module, "anthropic")
+    return _anthropic
+
+
 class ClaudeError(Exception):
     """A call failed; the message says why (logged, then retried later)."""
 
 
 async def async_classify(hass: HomeAssistant, client: Any, summary: str) -> tuple[dict[str, Any], int, int]:
     """Ask Claude about one task title. Returns (answer, input_tokens, output_tokens)."""
-    import anthropic  # loaded only when a key is set
+    anthropic = await _load_anthropic(hass)  # loaded only when a key is set
 
     try:
         response = await client.messages.create(
@@ -137,6 +149,7 @@ class ClaudeFallback:
         self._client: Any = None
         self._lock = asyncio.Lock()
         self._missed_logged: set[tuple[str, str]] = set()
+        self.problems: Any = None  # set by the engine (problems.Problems)
 
     @property
     def enabled(self) -> bool:
@@ -227,7 +240,7 @@ class ClaudeFallback:
                 continue  # answered meanwhile (e.g. by an earlier batch): never ask twice
             self._roll_day()
             if self.today["calls"] >= self.daily_cap:
-                _LOGGER.warning("Claude daily cap (%s calls) reached; remaining rule misses wait for tomorrow", self.daily_cap)
+                self._problem("claude_cap", f"Claude daily cap ({self.daily_cap} calls) reached; tasks the rules can't read wait for tomorrow")
                 self._record(event="cap_reached", summary=summary, cap=self.daily_cap)
                 self._retry_at[uid] = dt_util.start_of_local_day() + timedelta(days=1)
                 break
@@ -235,7 +248,11 @@ class ClaudeFallback:
                 answer, tin, tout = await async_classify(self.hass, await self._get_client(), summary)
             except ClaudeError as err:
                 self._retry_at[uid] = dt_util.utcnow() + RETRY_AFTER_ERROR
-                _LOGGER.warning("Claude could not read %r: %s (retry in 1 h)", summary, err)
+                self._problem(
+                    "claude_key" if "API key" in str(err) else "claude_error",
+                    f"Claude could not read {summary!r}: {err} (retrying in an hour)",
+                    notify="API key" in str(err) or "credit" in str(err),
+                )
                 self._record(event="claude_error", summary=summary, error=str(err))
                 continue
             cost = tin * PRICE_IN + tout * PRICE_OUT
@@ -268,9 +285,15 @@ class ClaudeFallback:
             learned = True
         return learned
 
+    def _problem(self, kind: str, message: str, notify: bool = False) -> None:
+        if self.problems is not None:
+            self.problems.report(kind, message, notify=notify)
+        else:
+            _LOGGER.warning("%s", message)
+
     async def _get_client(self) -> Any:
         if self._client is None:
-            import anthropic
+            anthropic = await _load_anthropic(self.hass)
 
             from homeassistant.helpers.httpx_client import get_async_client
 
