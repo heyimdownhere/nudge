@@ -191,12 +191,46 @@ async def test_answers_from_older_prompt_are_asked_again(hass, world, fake_claud
     errand = "Go to the store for Greek yogurt sauce"
     entry = await setup(hass, world, [{"uid": "g", "summary": errand}], options={"claude_api_key": "k"})
     e = eng(hass, entry)
-    # As if version 1 of the prompt had called this a reminder:
+    # As if version 1 of the prompt had called this a reminder, and it is one now:
     e.claude.cache["g"] = {"summary": errand, "answer": reminder("Buy Greek yogurt sauce", "store")}
-    e.reminders.clear()
+    e.reminders["g"] = {
+        "summary": errand, "text": "Buy Greek yogurt sauce", "place": "store", "event": "arrive",
+        "priority": "normal", "zones": [], "state": "waiting", "next_at": None, "count": 0,
+    }
     calls_before = len(fake_claude.calls)
     await e.async_sync()
     await hass.async_block_till_done()
     assert fake_claude.calls[calls_before:] == [errand]  # asked again with the new instructions
     assert e.claude.cache["g"]["prompt"] == claude_mod.PROMPT_VERSION
     assert "g" not in e.reminders
+
+
+
+async def test_never_asks_twice_while_answering(hass, world, monkeypatch):
+    """Syncs that run while Claude is still answering must not queue the same tasks again
+    (on the real server one task was asked 6 times before this fix)."""
+    import asyncio
+
+    gate = asyncio.Event()
+    calls: list[str] = []
+
+    async def slow(hass_, client, summary):
+        calls.append(summary)
+        await gate.wait()
+        return NOT_ONE, 400, 40
+
+    async def no_client(self):
+        return None
+
+    monkeypatch.setattr(claude_mod, "async_classify", slow)
+    monkeypatch.setattr(ClaudeFallback, "_get_client", no_client)
+    world.items = [{"uid": "a", "summary": "Thing one"}, {"uid": "b", "summary": "Thing two"}]
+    entry = MockConfigEntry(domain=DOMAIN, title="Nudge", data=DATA, options={"claude_api_key": "k"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    for _ in range(4):
+        await eng(hass, entry).async_sync()
+        await asyncio.sleep(0)
+    gate.set()
+    await hass.async_block_till_done()
+    assert sorted(calls) == ["Thing one", "Thing two"]

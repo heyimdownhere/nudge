@@ -139,6 +139,16 @@ class NudgeEngine:
             uid, summary = item["uid"], item.get("summary", "")
             known = self.reminders.get(uid)
             if known is not None and known.get("summary", summary) == summary:
+                if parse(summary) is None:
+                    # Came from Claude: follow its current answer (re-asked after a prompt change).
+                    answered, again = self.claude.lookup(uid, summary)
+                    if not answered:
+                        if self.claude.rule_miss(uid, summary):
+                            ask_claude.append((uid, summary))
+                    elif again is None:  # now read as a plain to-do: stop reminding
+                        await self._clear(uid)
+                        del self.reminders[uid]
+                        continue
                 if known["state"] == WAITING:  # zones may have been added or renamed since
                     known["zones"] = match_zones(known["place"], zones)
                 continue

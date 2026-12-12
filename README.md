@@ -1,3 +1,5 @@
+<img src="docs/icon.png" alt="Nudge icon" width="96" align="right">
+
 # Nudge
 
 **Location reminders for Home Assistant that you set by voice and that nag you until they're done.**

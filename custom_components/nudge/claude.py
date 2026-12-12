@@ -185,9 +185,14 @@ class ClaudeFallback:
             _LOGGER.info("Rules could not read %r%s", summary, "; asking Claude" if self.enabled else " (Claude off)")
             self._record(event="rule_miss", summary=summary, claude="asking" if self.enabled else "off (no API key)")
         if not self.enabled or uid in self._inflight:
-            return False
+            return False  # already queued or being asked
         retry = self._retry_at.get(uid)
-        return retry is None or dt_util.utcnow() >= retry
+        if retry is not None and dt_util.utcnow() < retry:
+            return False
+        # Mark as queued now, so a sync that runs while Claude is still answering
+        # doesn't queue it a second time (that asked the same task up to 6 times).
+        self._inflight.add(uid)
+        return True
 
     def forget(self, open_uids: set[str]) -> None:
         """Drop cached answers for tasks that are gone."""
@@ -200,52 +205,60 @@ class ClaudeFallback:
         if not todo:
             return False
         learned = False
-        async with self._lock:
-            for uid, summary in todo[:MAX_PER_SYNC]:
-                self._roll_day()
-                if self.today["calls"] >= self.daily_cap:
-                    _LOGGER.warning("Claude daily cap (%s calls) reached; remaining rule misses wait for tomorrow", self.daily_cap)
-                    self._record(event="cap_reached", summary=summary, cap=self.daily_cap)
-                    self._retry_at[uid] = dt_util.start_of_local_day() + timedelta(days=1)
-                    break
-                self._inflight.add(uid)
-                try:
-                    answer, tin, tout = await async_classify(self.hass, await self._get_client(), summary)
-                except ClaudeError as err:
-                    self._retry_at[uid] = dt_util.utcnow() + RETRY_AFTER_ERROR
-                    _LOGGER.warning("Claude could not read %r: %s (retry in 1 h)", summary, err)
-                    self._record(event="claude_error", summary=summary, error=str(err))
-                    continue
-                finally:
-                    self._inflight.discard(uid)
-                cost = tin * PRICE_IN + tout * PRICE_OUT
-                self.today["calls"] += 1
-                self.today["cost_usd"] = round(self.today["cost_usd"] + cost, 6)
-                self.cache[uid] = {
-                    "summary": summary,
-                    "answer": answer,
-                    "prompt": PROMPT_VERSION,
-                    "at": dt_util.now().isoformat(timespec="seconds"),
-                }
-                parsed = to_parsed(answer)
-                if parsed:
-                    # The rules missed a real reminder: worth a look, so it's a warning.
-                    _LOGGER.warning(
-                        "Rules missed a location reminder; Claude read %r as %s %s: %r", summary, parsed.event, parsed.place, parsed.text
-                    )
-                else:
-                    _LOGGER.info("Claude: %r is not a location reminder", summary)
-                self._record(
-                    event="claude_answer",
-                    summary=summary,
-                    reminder=bool(parsed),
-                    answer=answer,
-                    model=MODEL,
-                    input_tokens=tin,
-                    output_tokens=tout,
-                    cost_usd=round(cost, 6),
+        try:
+            async with self._lock:
+                learned = await self._ask_each(todo[:MAX_PER_SYNC])
+        finally:
+            for uid, _ in todo:  # queued ones not reached this time can be queued again later
+                self._inflight.discard(uid)
+        return learned
+
+    async def _ask_each(self, todo: list[tuple[str, str]]) -> bool:
+        learned = False
+        for uid, summary in todo:
+            if self.lookup(uid, summary)[0]:
+                continue  # answered meanwhile (e.g. by an earlier batch): never ask twice
+            self._roll_day()
+            if self.today["calls"] >= self.daily_cap:
+                _LOGGER.warning("Claude daily cap (%s calls) reached; remaining rule misses wait for tomorrow", self.daily_cap)
+                self._record(event="cap_reached", summary=summary, cap=self.daily_cap)
+                self._retry_at[uid] = dt_util.start_of_local_day() + timedelta(days=1)
+                break
+            try:
+                answer, tin, tout = await async_classify(self.hass, await self._get_client(), summary)
+            except ClaudeError as err:
+                self._retry_at[uid] = dt_util.utcnow() + RETRY_AFTER_ERROR
+                _LOGGER.warning("Claude could not read %r: %s (retry in 1 h)", summary, err)
+                self._record(event="claude_error", summary=summary, error=str(err))
+                continue
+            cost = tin * PRICE_IN + tout * PRICE_OUT
+            self.today["calls"] += 1
+            self.today["cost_usd"] = round(self.today["cost_usd"] + cost, 6)
+            self.cache[uid] = {
+                "summary": summary,
+                "answer": answer,
+                "prompt": PROMPT_VERSION,
+                "at": dt_util.now().isoformat(timespec="seconds"),
+            }
+            parsed = to_parsed(answer)
+            if parsed:
+                # The rules missed a real reminder: worth a look, so it's a warning.
+                _LOGGER.warning(
+                    "Rules missed a location reminder; Claude read %r as %s %s: %r", summary, parsed.event, parsed.place, parsed.text
                 )
-                learned = True
+            else:
+                _LOGGER.info("Claude: %r is not a location reminder", summary)
+            self._record(
+                event="claude_answer",
+                summary=summary,
+                reminder=bool(parsed),
+                answer=answer,
+                model=MODEL,
+                input_tokens=tin,
+                output_tokens=tout,
+                cost_usd=round(cost, 6),
+            )
+            learned = True
         return learned
 
     async def _get_client(self) -> Any:
