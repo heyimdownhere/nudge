@@ -186,8 +186,10 @@ class NudgePanel extends HTMLElement {
     });
     map.touchZoomRotate.disableRotation();
     map.on("load", () => {
-      // Flat buildings read better on a phone than the style's 3D ones.
+      // Flat buildings read better on a phone than 3D ones. The style draws flat buildings
+      // only up to zoom 14 and 3D above it, so: hide the 3D layer, keep the flat one at all zooms.
       if (map.getLayer("building-3d")) map.setLayoutProperty("building-3d", "visibility", "none");
+      if (map.getLayer("building")) map.setLayerZoomRange("building", 13, 24);
     });
     // A few minor icons are missing from the style's sprite: draw nothing instead of logging.
     map.on("styleimagemissing", (e) => map.addImage(e.id, { width: 1, height: 1, data: new Uint8Array(4) }));
