@@ -50,8 +50,12 @@ async def test_found_use_it(hass, world, zones, fake_openstreetmap):
     ask = world.shown[-1]
     assert ask["title"] == "📍 Where is Costco?"
     assert "Costco Wholesale, 1200 Main Street" in ask["message"] and "2.1 mi" in ask["message"]
-    assert [a["title"] for a in ask["data"]["actions"]] == ["✅ Use it", "📍 I'm here now"]
-    assert ask["data"]["clickAction"].startswith("https://www.openstreetmap.org/?mlat=41.95")
+    assert [a["title"] for a in ask["data"]["actions"]] == ["✅ Use it", "📍 I'm here now", "🗺️ Map"]
+    # The Map button opens the map on the phone (URI: nothing comes back to HA), and the
+    # notification is sticky, so the question is still there to answer afterwards.
+    map_btn = ask["data"]["actions"][2]
+    assert map_btn["action"] == "URI" and map_btn["uri"] == "https://www.google.com/maps/search/?api=1&query=41.950000,-87.710000"
+    assert ask["data"]["sticky"] is True and ask["data"]["clickAction"] == map_btn["uri"]
     await tap(hass, "NUDGE_ZONE_USE::c")
     zone = next(s for s in hass.states.async_all("zone") if s.name == "Costco")
     assert zone.attributes["latitude"] == 41.95 and zone.attributes["radius"] == 150
@@ -141,3 +145,19 @@ def test_exact_name_beats_closer_partial():
     store = places.Found("Costco", "Costco, Ashland", 0, 0, 3000)
     gas = places.Found("Costco Gasoline", "Costco Gasoline, Ashland", 0, 0, 2000)
     assert min([gas, store], key=lambda f: places._rank(f, "costco")) is store
+
+
+
+async def test_unanswered_question_shown_again_after_restart(hass, world, zones, fake_openstreetmap):
+    fake_openstreetmap.found = COSTCO
+    world.items = [{"uid": "c", "summary": "Buy batteries when I get to Costco"}]
+    entry = MockConfigEntry(domain=DOMAIN, title="Nudge", data=DATA)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert sum(n["title"] == "📍 Where is Costco?" for n in world.shown) == 1
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    asks = [n for n in world.shown if n["title"] == "📍 Where is Costco?"]
+    assert len(asks) == 2 and asks[1]["data"]["alert_once"] is True
+    assert fake_openstreetmap.queries == ["costco"]  # shown again from the stored result, no new search

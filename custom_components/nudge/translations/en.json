@@ -46,14 +46,16 @@
           "claude_daily_cap": "Claude: max calls a day",
           "auto_zones": "Find unknown places on OpenStreetMap",
           "zone_search_km": "Search this far from home",
-          "zone_radius_m": "Size of new zones"
+          "zone_radius_m": "Size of new zones",
+          "refresh_seconds": "Fetch Google Tasks every"
         },
         "data_description": {
           "claude_api_key": "When the built-in rules can't read a task, Nudge logs it and asks Claude Haiku (cheapest model, about $0.0001 a task, once per task). Leave empty to use the rules only.",
           "claude_daily_cap": "Stops asking Claude for the rest of the day after this many calls. 0 = never ask.",
           "auto_zones": "When a reminder names a place with no zone, Nudge looks it up near home and asks on your phone: Use it / I'm here now. Off: you only get the I'm here now button.",
           "zone_search_km": "Only places within this distance of home are suggested.",
-          "zone_radius_m": "Radius of zones Nudge creates. 150 m suits a shop; make it bigger for a campus or a mall."
+          "zone_radius_m": "Radius of zones Nudge creates. 150 m suits a shop; make it bigger for a campus or a mall.",
+          "refresh_seconds": "Home Assistant only fetches Google Tasks every 30 minutes on its own. Each fetch is one Google API call: 30 s (the minimum) is about 2,880 a day, well inside the free 50,000."
         }
       }
     }

@@ -19,6 +19,7 @@ from .const import (
     CONF_CLAUDE_KEY,
     CONF_NOTIFY,
     CONF_PERSON,
+    CONF_REFRESH_SECONDS,
     CONF_QUIET_END,
     CONF_QUIET_START,
     CONF_SNOOZE,
@@ -27,11 +28,13 @@ from .const import (
     CONF_TODO,
     DEFAULT_CLAUDE_CAP,
     DEFAULT_QUIET_END,
+    DEFAULT_REFRESH_SECONDS,
     DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
     DEFAULT_ZONE_RADIUS,
     DEFAULT_ZONE_SEARCH_KM,
     DOMAIN,
+    MIN_REFRESH_SECONDS,
     PRIORITY,
     conf_repeat,
 )
@@ -136,6 +139,13 @@ class NudgeOptionsFlow(OptionsFlow):
                     options=[ALREADY_THERE_NEXT, ALREADY_THERE_NOW],
                     translation_key=CONF_ALREADY_THERE,
                     mode=selector.SelectSelectorMode.LIST,
+                )
+            )
+        )
+        fields[vol.Required(CONF_REFRESH_SECONDS, default=opts.get(CONF_REFRESH_SECONDS, DEFAULT_REFRESH_SECONDS))] = (
+            selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=MIN_REFRESH_SECONDS, max=1800, step=30, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="s"
                 )
             )
         )

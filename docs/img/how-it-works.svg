@@ -38,7 +38,7 @@
     <text x="26" y="304" font-size="15" fill="#9A9EA6">leaves plain to-dos alone.</text>
   </g>
   <text x="456" y="402" font-size="20" font-weight="700" fill="#F2F3F5">2 · Gemini saves it</text>
-  <text x="456" y="426" font-size="15" fill="#9A9EA6">Nudge picks it up within 2 minutes</text>
+  <text x="456" y="426" font-size="15" fill="#9A9EA6">Nudge picks it up within 30 seconds</text>
 
   <path d="M772 200h40" stroke="#9A9EA6" stroke-width="4" stroke-linecap="round" marker-end="url(#arrow)"/>
 

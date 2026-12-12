@@ -284,10 +284,24 @@ async def test_task_said_just_before_arriving(hass, world):
     assert [n["message"] for n in world.shown] == ["Buy milk"]
 
 
-async def test_refreshes_google_every_2_minutes(hass, world, freezer):
+async def test_refreshes_google_every_30_seconds(hass, world, freezer):
     at_local(freezer, 12)
     await setup(hass, world, [])
     start = world.refreshes
-    for _ in range(30):  # one hour in 2-minute steps
-        await later(hass, freezer, 2)
-    assert 29 <= world.refreshes - start <= 31
+    for _ in range(120):  # one hour in 30-second steps
+        await later(hass, freezer, 0.5)
+    assert 118 <= world.refreshes - start <= 121  # every tick, not every other one
+
+
+
+async def test_refresh_option_and_floor(hass, world, freezer):
+    at_local(freezer, 12)
+    entry = await setup(hass, world, [], options={"refresh_seconds": 120})
+    start = world.refreshes
+    for _ in range(30):  # 15 minutes
+        await later(hass, freezer, 0.5)
+    assert 7 <= world.refreshes - start <= 8
+    assert engine(hass, entry).refresh.total_seconds() == 120
+    hass.config_entries.async_update_entry(entry, options={"refresh_seconds": 5})
+    await hass.async_block_till_done()
+    assert engine(hass, entry).refresh.total_seconds() == 30  # never below the floor

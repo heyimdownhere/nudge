@@ -42,7 +42,8 @@ class Found:
 
     @property
     def map_url(self) -> str:
-        return f"https://www.openstreetmap.org/?mlat={self.latitude:.6f}&mlon={self.longitude:.6f}#map=17/{self.latitude:.6f}/{self.longitude:.6f}"
+        """Opens the Google Maps app on a phone that has it, a browser otherwise."""
+        return f"https://www.google.com/maps/search/?api=1&query={self.latitude:.6f},{self.longitude:.6f}"
 
 
 def miles(meters: float) -> str:

@@ -26,6 +26,7 @@ from .const import (
     CONF_CLAUDE_KEY,
     CONF_NOTIFY,
     CONF_PERSON,
+    CONF_REFRESH_SECONDS,
     CONF_QUIET_END,
     CONF_QUIET_START,
     CONF_SNOOZE,
@@ -34,13 +35,14 @@ from .const import (
     CONF_TODO,
     DEFAULT_CLAUDE_CAP,
     DEFAULT_QUIET_END,
+    DEFAULT_REFRESH_SECONDS,
     DEFAULT_QUIET_START,
     DEFAULT_SNOOZE,
     DEFAULT_ZONE_RADIUS,
     DEFAULT_ZONE_SEARCH_KM,
     DOMAIN,
+    MIN_REFRESH_SECONDS,
     PRIORITY,
-    REFRESH,
     RESYNC,
     TICK,
     conf_repeat,
@@ -81,6 +83,7 @@ class NudgeEngine:
             dt_util.parse_time(opts.get(CONF_QUIET_START, DEFAULT_QUIET_START)),
             dt_util.parse_time(opts.get(CONF_QUIET_END, DEFAULT_QUIET_END)),
         )
+        self.refresh = timedelta(seconds=max(MIN_REFRESH_SECONDS, int(opts.get(CONF_REFRESH_SECONDS, DEFAULT_REFRESH_SECONDS))))
         self.auto_zones: bool = bool(opts.get(CONF_AUTO_ZONES, True))
         self.zone_search_km = float(opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))
         self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
@@ -110,7 +113,18 @@ class NudgeEngine:
             async_track_time_interval(self.hass, self._on_tick, TICK),
             self.hass.bus.async_listen("mobile_app_notification_action", self._on_action),
         ]
-        self.hass.async_create_task(self.async_sync())
+        self.hass.async_create_task(self._start_sync())
+
+    async def _start_sync(self) -> None:
+        # Questions already asked before this start ("suggestion" is set, maybe to None,
+        # once asked) and still unanswered: show them again, silently if the old one is
+        # still on the phone. Taken before syncing, so new questions aren't sent twice.
+        asked_before = [uid for uid, rem in self.reminders.items() if "suggestion" in rem]
+        await self.async_sync()
+        for uid in asked_before:
+            rem = self.reminders.get(uid)
+            if rem and not rem["zones"] and self._asking_where.setdefault(rem["place"], uid) == uid:
+                await self._post_where(uid)
 
     async def async_stop(self) -> None:
         for unsub in self._unsubs:
@@ -279,8 +293,9 @@ class NudgeEngine:
                 self.hass.async_create_task(self._fire(uid))
         # The todo entity only changes state when its open count does, so also
         # re-read it now and then (catches edits and renames), and now and then
-        # have Google fetched again (see REFRESH).
-        if self._last_refresh is None or now - self._last_refresh >= REFRESH:
+        # have Google fetched again (refresh_seconds option). The 2 s slack keeps a
+        # 30 s setting on every 30 s tick instead of every other one.
+        if self._last_refresh is None or now - self._last_refresh >= self.refresh - timedelta(seconds=2):
             self.hass.async_create_task(self.async_refresh())
         elif self._last_sync is None or now - self._last_sync >= RESYNC:
             self.hass.async_create_task(self.async_sync())
@@ -405,15 +420,33 @@ class NudgeEngine:
                 )
         rem["suggestion"] = found.as_dict() if found else None
         self._save()
+        await self._post_where(uid)
+
+    async def _post_where(self, uid: str) -> None:
+        """The "Where is X?" notification, from the stored search result."""
+        rem = self.reminders.get(uid)
+        if not rem or rem["zones"]:
+            return
+        place = rem["place"]
+        found = places.Found(**rem["suggestion"]) if rem.get("suggestion") else None
         name = _place_name(place)
         actions = [{"action": f"{ACTION_ZONE_HERE}{uid}", "title": "📍 I'm here now"}]
-        data: dict[str, Any] = {"tag": f"nudge-zone-{uid}", "channel": PRIORITY["normal"]["channel"], "actions": actions}
+        data: dict[str, Any] = {
+            "tag": f"nudge-zone-{uid}",
+            "channel": PRIORITY["normal"]["channel"],
+            "actions": actions,
+            "sticky": True,  # tapping it to look at the map doesn't dismiss the question
+            "alert_once": True,  # re-posting it (after a restart) doesn't buzz again
+        }
         if found:
             message = (
                 f"For \u201c{rem['text']}\u201d. Closest match: {found.label}, {places.miles(found.distance_m)} "
-                f"from home. Save it as the \u201c{name}\u201d zone? Tap here to see it on a map."
+                f"from home. Save it as the \u201c{name}\u201d zone? Tap Map to check it first."
             )
             actions.insert(0, {"action": f"{ACTION_ZONE_USE}{uid}", "title": "✅ Use it"})
+            # A URI button opens the map on the phone itself and sends nothing back,
+            # so the question stays up to answer afterwards. Android shows 3 buttons max.
+            actions.append({"action": "URI", "title": "🗺️ Map", "uri": found.map_url})
             data["clickAction"] = data["url"] = found.map_url
         else:
             message = (

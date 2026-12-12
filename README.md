@@ -40,6 +40,7 @@ Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a W
 ## Settings
 Settings → Devices & services → Nudge → **Configure**:
 - How often Normal, High and Urgent reminders repeat (0 = remind once; Low always reminds once).
+- How often Google Tasks is fetched (default and minimum 30 seconds).
 - How long the ⏰ snooze button waits.
 - Quiet hours (default 10 PM–7 AM): repeats that come due then wait until the morning; urgent reminders still ring, and arriving somewhere always reminds you. Same start and end turns them off.
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
@@ -52,9 +53,10 @@ Renaming a task in Google Tasks updates the reminder; removing the place from it
 When a reminder names a place you have no zone for, Nudge searches **OpenStreetMap** (free) for it within 30 km of home and picks the closest match, preferring an exact name ("Costco" over "Costco Gasoline"). Your phone asks:
 
 > **📍 Where is Costco?** Closest match: Costco, 1430 South Ashland Avenue, 2.1 mi from home. Save it as the "Costco" zone?  
-> **✅ Use it** · **📍 I'm here now**
+> **✅ Use it** · **📍 I'm here now** · **🗺️ Map**
 
-- **Use it** creates a normal Home Assistant zone there (150 m, changeable). Tap the notification itself to see the spot on a map first.
+- **Use it** creates a normal Home Assistant zone there (150 m, changeable).
+- **🗺️ Map** opens the spot in Google Maps (or tap the notification itself). The question stays on your phone, so you can check the map and then tap Use it. Unanswered questions come back, silently, after a Home Assistant restart.
 - **I'm here now** saves the zone where your phone is, and reminds you straight away since you're there. This is the way for places a map can't know, like "Mom's house".
 - **Nothing found** (or the search is switched off or can't be reached): the notification offers only **I'm here now**, or you can add a zone with that name yourself.
 - **Names work, categories don't:** OpenStreetMap's search is good at names ("Costco", "Jewel-Osco", "Union Station") but rarely finds a category like "gym" or "the store". For those, use I'm here now, or name the actual place in the reminder.
@@ -83,7 +85,7 @@ content: >
 
 ## Install
 1. Needs: Home Assistant reachable from outside your home, the Companion app on your phone with location on, and the **Google Tasks** integration set up for the list Gemini uses (usually *My Tasks*).
-   Home Assistant only fetches Google Tasks every 30 minutes, so Nudge asks it to fetch the one chosen list every 2 minutes and whenever you arrive or leave somewhere (about 720–800 Google API calls a day; the free Tasks API allows 50,000).
+   Home Assistant only fetches Google Tasks every 30 minutes, so Nudge asks it to fetch the one chosen list every 30 seconds (changeable; 30 s is the minimum) and whenever you arrive or leave somewhere. That is about 2,880 Google API calls a day; the free Tasks API allows 50,000.
 2. Make zones for your places (Settings → Areas, labels & zones → Zones). Name them so they contain the word you'll say: `Work`, `Gym`, `Train - Central`, `Train - Westfield`.
 3. Install Nudge: HACS → ⋮ → Custom repositories → `https://github.com/heyimdownhere/nudge` (Integration), or copy `custom_components/nudge` into your config folder. Restart.
 4. Settings → Devices & services → Add integration → **Nudge**. Pick the task list and the person; Nudge then suggests their phone.
