@@ -1285,12 +1285,14 @@ h2 {
 .sub.late { color: var(--nudge-red); }
 .sub.today { color: var(--nudge-amber); }
 .editable { cursor: pointer; }
-.tag {
-  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; font-size: 12px; color: #9cc8ff;
-  background: rgba(80,160,255,.13); border-radius: 999px; padding: 1px 8px; vertical-align: 1px; white-space: nowrap;
+/* Tags sit on the text's middle: an inline-flex box would line up on the icon's bottom edge instead. */
+.tag, .copies {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; height: 20px; padding: 0 8px;
+  font-size: 12px; line-height: 1; border-radius: 999px; vertical-align: middle; white-space: nowrap;
 }
+.tag { color: #9cc8ff; background: rgba(80,160,255,.13); }
 .tag.place { color: var(--nudge-green); background: rgba(47,211,107,.12); }
-.tag ha-icon { --mdc-icon-size: 13px; }
+.tag ha-icon { --mdc-icon-size: 13px; display: inline-flex; width: 13px; height: 13px; }
 .sortbar { display: flex; align-items: center; gap: 6px; margin: 18px 0 -10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
 .sortbar span { margin-right: 2px; }
 .sortbar button {
@@ -1302,7 +1304,7 @@ h2 {
 h2 .count { margin-left: 2px; letter-spacing: 0; }
 .opt.newcat { padding: 0 6px 0 12px; }
 .opt.newcat input { width: 90px; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 14px; padding: 8px 0; }
-.copies { margin-left: 8px; font-size: 12px; color: var(--muted); background: rgba(127,127,127,.14); border-radius: 999px; padding: 1px 7px; vertical-align: 1px; }
+.copies { color: var(--muted); background: rgba(127,127,127,.14); padding: 0 7px; }
 .more.quiet { color: var(--muted); font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; }
 .more.quiet ha-icon { --mdc-icon-size: 17px; }
 .timing {
