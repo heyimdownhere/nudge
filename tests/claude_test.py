@@ -234,3 +234,21 @@ async def test_never_asks_twice_while_answering(hass, world, monkeypatch):
     gate.set()
     await hass.async_block_till_done()
     assert sorted(calls) == ["Thing one", "Thing two"]
+
+
+async def test_same_wording_on_two_tasks_asks_once(hass, world, fake_claude):
+    """A repeating Google task leaves several open copies with the same title (on the
+    real server "feed Lily" was asked twice): one Claude call per wording, not per task."""
+    entry = await setup(
+        hass, world,
+        [{"uid": "a", "summary": "feed Lily"}, {"uid": "b", "summary": "feed Lily"}, {"uid": "c", "summary": PLAIN}],
+        options={"claude_api_key": "k"},
+    )
+    e = eng(hass, entry)
+    assert sorted(fake_claude.calls) == sorted(["feed Lily", PLAIN])
+    assert e.claude.cache["a"]["answer"] == e.claude.cache["b"]["answer"]
+    # A new copy later (next repeat) reuses the answer too.
+    world.items.append({"uid": "d", "summary": "feed Lily"})
+    await e.async_sync()
+    await hass.async_block_till_done()
+    assert len(fake_claude.calls) == 2 and e.claude.today["calls"] == 2

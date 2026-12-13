@@ -184,16 +184,30 @@ class ClaudeFallback:
     # -- used by the engine ------------------------------------------------
 
     def lookup(self, uid: str, summary: str) -> tuple[bool, Parsed | None]:
-        """(known, reminder) from an earlier Claude answer for this exact wording."""
+        """(known, reminder) from an earlier Claude answer for this exact wording.
+
+        The answer depends only on the wording, so another task with the same title
+        (a repeating Google task makes a new copy each time) reuses it: no second call.
+        """
         hit = self.cache.get(uid)
-        if (
-            hit is None
-            or hit.get("summary") != summary
-            or "answer" not in hit
-            or hit.get("prompt", 1) != PROMPT_VERSION  # asked with older instructions: ask again
-        ):
-            return False, None
+        if not self._current(hit, summary):
+            hit = next((h for h in self.cache.values() if self._current(h, summary)), None)
+            if hit is None:
+                return False, None
+            self.cache[uid] = dict(hit)
+            self._save()
+            _LOGGER.debug("Reusing Claude's answer for %r (same wording as another task)", summary)
         return True, (to_parsed(hit["answer"]) if hit["answer"] else None)
+
+    @staticmethod
+    def _current(hit: dict[str, Any] | None, summary: str) -> bool:
+        """A cached answer for this wording, asked with today's instructions."""
+        return (
+            hit is not None
+            and hit.get("summary") == summary
+            and "answer" in hit
+            and hit.get("prompt", 1) == PROMPT_VERSION  # asked with older instructions: ask again
+        )
 
     def rule_miss(self, uid: str, summary: str) -> bool:
         """Log a rule miss once per wording. Returns True if Claude should be asked now."""

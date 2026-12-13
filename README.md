@@ -131,7 +131,7 @@ When a reminder names a place you have no zone for, Nudge searches **OpenStreetM
 
 ## Claude fallback (optional)
 The built-in rules always go first: free, instant and offline. When they can't read a task, Nudge **logs it as a rule miss**. If you have put an Anthropic API key in the options, it then **asks Claude Haiku**, the lowest-cost Claude model, whether the task is a location reminder and what the place is.
-- Each task is asked about **once**; the answer is remembered, and only a renamed task is asked again. A **daily cap** (default 100 calls) bounds the cost.
+- Each wording is asked about **once**; the answer is remembered, and only a renamed task is asked again. Tasks with the same title (a repeating Google task leaves a copy each time) share one answer. A **daily cap** (default 100 calls) bounds the cost.
 - Cost: about **$0.0001 per task** (Haiku: $0.10 per million input tokens, $0.50 per million output tokens). The first run over an existing list of ~45 tasks costs well under a cent.
 - Everything is **logged**: each rule miss, Claude's answer with its token count and cost, and any error. The last 300 entries are kept across restarts and are in **Download diagnostics**. The last 10 are in the sensor's `recent_rule_misses` attribute, along with today's calls and cost. The Home Assistant log gets a **warning** whenever Claude finds a reminder the rules missed (so the rules can be improved) or a call fails.
 - Privacy: only the titles of tasks the rules can't read are sent to Anthropic. The API key is stored in Home Assistant and left out of diagnostics.
