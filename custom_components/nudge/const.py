@@ -25,6 +25,7 @@ CONF_EXTRA_LISTS = "extra_lists"  # more to-do lists to read (default: the ones 
 CONF_QUIET_END = "quiet_end"
 DEFAULT_QUIET_START = "22:00:00"
 DEFAULT_QUIET_END = "07:00:00"
+CONF_QUIET_URGENT = "quiet_urgent"  # True: urgent repeats wait out quiet hours too (default: they ring)
 
 
 def conf_repeat(priority: str) -> str:

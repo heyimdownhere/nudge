@@ -31,6 +31,7 @@ from .const import (
     CONF_PERSON,
     CONF_REFRESH_SECONDS,
     CONF_QUIET_END,
+    CONF_QUIET_URGENT,
     CONF_QUIET_START,
     CONF_SNOOZE,
     CONF_ZONE_RADIUS,
@@ -95,6 +96,7 @@ class NudgeEngine:
             dt_util.parse_time(opts.get(CONF_QUIET_START, DEFAULT_QUIET_START)),
             dt_util.parse_time(opts.get(CONF_QUIET_END, DEFAULT_QUIET_END)),
         )
+        self.quiet_urgent: bool = bool(opts.get(CONF_QUIET_URGENT, False))
         self.refresh = timedelta(seconds=max(MIN_REFRESH_SECONDS, int(opts.get(CONF_REFRESH_SECONDS, DEFAULT_REFRESH_SECONDS))))
         self.auto_zones: bool = bool(opts.get(CONF_AUTO_ZONES, True))
         self.zone_search_km = float(opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))
@@ -321,6 +323,8 @@ class NudgeEngine:
                 "next_at": None,
                 "count": 0,
             }
+            if parsed.days:  # "... on weekdays": other days don't count
+                rem["days"] = list(parsed.days)
             self.reminders[uid] = rem
             if not rem["zones"]:
                 if known is None or known["place"] != rem["place"]:
@@ -356,10 +360,16 @@ class NudgeEngine:
 
     def _already_there(self, rem: dict[str, Any]) -> bool:
         """New arrive-reminder while already in the place, and the user wants it now."""
-        if rem["event"] != "arrive" or self.already_there != ALREADY_THERE_NOW:
+        if rem["event"] != "arrive" or self.already_there != ALREADY_THERE_NOW or not self._on_day(rem):
             return False
         state = self.hass.states.get(self.person)
         return state is not None and state.state in {self._zone_state(z) for z in rem["zones"]}
+
+    @staticmethod
+    def _on_day(rem: dict[str, Any]) -> bool:
+        """Today is one of the reminder's days ("... on weekdays"), or it names none."""
+        days = rem.get("days")
+        return not days or dt_util.now().weekday() in days
 
     @callback
     def _on_todo_change(self, event: Event) -> None:
@@ -400,7 +410,7 @@ class NudgeEngine:
             names = {self._zone_state(z) for z in rem["zones"]}
             arrived = now_at in names and before not in names
             left = before in names and now_at not in names
-            if (rem["event"] == "arrive" and arrived) or (rem["event"] == "leave" and left):
+            if ((rem["event"] == "arrive" and arrived) or (rem["event"] == "leave" and left)) and self._on_day(rem):
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
         self._save()
@@ -571,8 +581,8 @@ class NudgeEngine:
         await self._notify({"title": title, "message": rem["text"], "data": data})
 
     def _next_repeat(self, when: datetime, rem: dict[str, Any]) -> datetime:
-        """Move a repeat that falls in quiet hours to their end (urgent ones are not moved)."""
-        return when if rem["priority"] == "urgent" else self._after_quiet(when)
+        """Move a repeat that falls in quiet hours to their end (urgent ones too only if the option says so)."""
+        return when if rem["priority"] == "urgent" and not self.quiet_urgent else self._after_quiet(when)
 
     def _after_quiet(self, when: datetime) -> datetime:
         """when, or the end of quiet hours if it falls inside them."""

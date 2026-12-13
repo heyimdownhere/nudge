@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .engine import NudgeEngine
+from .parser import days_label
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -52,6 +53,7 @@ class NudgeRemindersSensor(SensorEntity):
                     "text": rem["text"],
                     "place": rem["place"],
                     "when": rem["event"],  # arrive / leave
+                    "days": days_label(rem.get("days")) or None,  # "weekdays", "Mondays and Fridays"; None = any day
                     "priority": rem["priority"],
                     "status": (
                         "no zone" if not rem["zones"]

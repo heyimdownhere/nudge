@@ -952,7 +952,7 @@ class NudgePanel extends HTMLElement {
       .map((r) => {
         const busy = this._busy.has(r.uid);
         const trigger =
-          kind !== "waiting" ? "" : `<span class="when ${r.when}"><ha-icon icon="${r.when === "leave" ? "mdi:logout" : "mdi:login"}"></ha-icon>${r.when === "leave" ? "on leaving" : "on arrival"}</span>`;
+          kind !== "waiting" ? "" : `<span class="when ${r.when}"><ha-icon icon="${r.when === "leave" ? "mdi:logout" : "mdi:login"}"></ha-icon>${r.when === "leave" ? "on leaving" : "on arrival"}${r.days ? `, ${esc(r.days)}` : ""}</span>`;
         return swipeable(r.uid, `
           <div class="row swipe-front ${busy ? "busy" : ""}">
             <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>

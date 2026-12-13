@@ -95,6 +95,7 @@ have to make zones up front: for a place without one, Nudge asks
 | Normal / High / Urgent: repeat every | 60 / 15 / 5 min | How often a reminder repeats until Done. 0 = once. |
 | Snooze button | 15 min | What ⏰ waits. |
 | Quiet hours | 22:00–07:00 | Repeats wait until morning; urgent still rings; arriving always reminds. Same start and end = off. |
+| Quiet hours for urgent reminders too | off | On: urgent repeats wait for the morning too. |
 | Already there when you make it | wait | "when I get home" said at home: wait for the next arrival, or remind now. |
 | Fetch Google Tasks every | 30 s | 30 s is the minimum (~2,880 Google API calls a day of the free 50,000). |
 | Find unknown places on OpenStreetMap | on | Off: "Where is …?" only offers *I'm here now*. |

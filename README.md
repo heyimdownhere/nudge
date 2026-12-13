@@ -55,9 +55,10 @@ Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhe
 | Gemini's rewrites: "…**when leaving** home", "…**upon arriving at** work", "…**when at** the gym" | Same as above (Gemini often drops the "I") |
 | "…when I get to **Tesco**" | Any zone with *Tesco* in its name. No zone yet? Nudge finds it for you (below) |
 | "…**next time I'm at** Costco" | Same as "when I get to" |
+| "…when I get to work **on weekdays**" / "…**at the weekend**" / "…**every Monday and Thursday**" / "…, **weekdays only**" | Only counts on those days: arriving on another day leaves it waiting. Also works first: "**On Mondays**, remind me to …" |
 | "**Urgent**: …" / "…, **important**" / "…, **low priority**" | Sets the priority (below) |
 
-Reminders without a place ("call mum at 6") are left to Google as usual. Words after the place like "tonight" or "this morning" are ignored. A phone briefly losing GPS (home → unavailable → home) does not count as leaving or arriving.
+Reminders without a place ("call mum at 6") are left to Google as usual. Words after the place like "tonight" or "this morning" are ignored, and so is the part of the day in "on Thursday nights" (it means Thursdays). Days need a word like "on", "every", "at the" or "only", so a place called "TGI Fridays" stays a place. A phone briefly losing GPS (home → unavailable → home) does not count as leaving or arriving.
 
 ## Priorities
 | Priority | Phone | Repeats until done |
@@ -75,6 +76,7 @@ Settings → Devices & services → Nudge → **Configure**:
 - How often Google Tasks is fetched (default and minimum 30 seconds).
 - How long the ⏰ snooze button waits.
 - Quiet hours (default 10 PM–7 AM): repeats that come due then wait until the morning; urgent reminders still ring, and arriving somewhere always reminds you. Same start and end turns them off.
+- **Quiet hours for urgent reminders too** (off by default): turn it on and urgent repeats wait for the morning like the rest instead of ringing through the night.
 - **Also read these lists**: more to-do lists besides your main one (see Place to-do lists). Not set: every list named after a zone.
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
 
@@ -105,6 +107,7 @@ Gemini is unreliable with lists ("add X to my Costco list" goes to Google Keep, 
 |---|---|---|
 | "Add batteries to my Costco list" / "Put tea on the gym list" | Batteries at Costco | "Added batteries to your Costco list." |
 | "Remind me to call Mike when I get to work" | Call Mike when I get to work | "OK, I'll remind you to call Mike when you get to Work." |
+| "Remind me to email Dave when I get to work on weekdays" | Email Dave when I get to work on weekdays | "OK, I'll remind you to email Dave when you get to Work on weekdays." |
 | "Remind me to get batteries at Costco" | Get batteries at Costco | "Added get batteries to your Costco list." |
 | "What's on my Costco list?" | (nothing) | "On your Costco list: batteries and paper towels." |
 
@@ -192,7 +195,7 @@ Home Assistant only fetches Google Tasks every 30 minutes, so Nudge asks it to f
 ```sh
 pip install -r requirements_test.txt   # Python 3.14; pulls in a test Home Assistant
 python -m pytest -q                    # parser, engine and setup/options tests (*_test.py need the harness;
-                                       # test_parser.py also runs with plain unittest, as CI does)
+                                       # test_parser.py also runs with plain unittest; CI runs both)
 ```
 
 The test harness lags behind Home Assistant releases (it ran 2026.10 when Home Assistant 2026.12 moved its zone list, and that bug only showed on a real install). After each HA release, install that version and run `python scripts/ha_compat_check.py`: it checks every HA internal Nudge relies on (Assist sentence triggers, the zone list, storage, todo services, selectors, the brand folder).

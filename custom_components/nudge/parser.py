@@ -65,6 +65,61 @@ class Parsed:
     place: str  # canonical place key, e.g. "home", or the raw name, e.g. "tesco"
     event: str  # "arrive" or "leave"
     priority: str  # one of PRIORITIES
+    days: tuple[int, ...] = ()  # weekdays it counts on (0 = Monday); () = any day
+
+
+# -- days ("…when I get to work on weekdays") -----------------------------------
+# A reminder can name days. Arriving (or leaving) on another day doesn't count: it
+# keeps waiting. Said at the end ("... when I get to work on weekdays", "...,
+# weekdays only") or just before the trigger ("... on Mondays when I get to the gym").
+
+_DAY_NAMES = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+# "Thursday nights": the part of the day is dropped, as "tonight" is (see _TIME_TAIL).
+_DAY = (
+    r"(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days?|week\s*days?|week\s*nights?|week\s*ends?"
+    r"|the\s+week(?:\s*end)?|a\s+week\s*day)(?:\s+(?:mornings?|afternoons?|evenings?|nights?))?"
+)
+_DAY_LIST = rf"{_DAY}(?:(?:\s*,\s*(?:and\s+|or\s+)?|\s+(?:and|or|&)\s+){_DAY})*"
+_DAYS = rf"(?P<days>{_DAY_LIST})"
+# A word that says "these are days" is needed ("on", "every", "only"...), so a place
+# like "TGI Fridays" or a task like "Plan the weekend" stays as it is.
+_DAYS_INTRO = r"(?:only\s+)?(?:on|every|each|during|at|over)\s+(?:the\s+)?"
+_DAYS_TAIL_RE = re.compile(
+    rf"\s*,?\s+(?:{_DAYS_INTRO}|(?:the\s+)?(?={_DAY_LIST}\s+only\b)){_DAYS}(?:\s+only)?\s*[.!]*\s*$", re.IGNORECASE
+)
+_DAYS_BEFORE_RE = re.compile(rf"\s*,?\s+{_DAYS_INTRO}{_DAYS}(?:\s+only)?\s*,?$", re.IGNORECASE)
+_DAYS_LEAD_RE = re.compile(rf"^{_DAYS_INTRO}{_DAYS}\s*,?\s+", re.IGNORECASE)  # "On weekdays, remind me to ..."
+
+
+def _days(phrase: str) -> tuple[int, ...]:
+    """ "weekdays", "Mondays and Fridays", "the weekend" -> (0, 1, 2, 3, 4), (0, 4), (5, 6)."""
+    found: set[int] = set()
+    for word in re.findall(r"week\s*(?:days?|ends?|nights?)|[a-z]+", phrase.lower()):
+        word = word.replace(" ", "")
+        if word in ("and", "or", "the", "a"):
+            continue
+        if word.startswith("weekend"):
+            found |= {5, 6}
+        elif word.startswith(("weekday", "weeknight")) or word == "week":
+            found |= {0, 1, 2, 3, 4}  # "during the week"
+        else:
+            for i, name in enumerate(_DAY_NAMES):
+                if word.rstrip("s") == name:
+                    found.add(i)
+    return tuple(sorted(found))
+
+
+def days_label(days: tuple[int, ...] | list[int] | None) -> str:
+    """(0, 1, 2, 3, 4) -> "weekdays", (5, 6) -> "weekends", (0, 4) -> "Mondays and Fridays"; () -> ""."""
+    days = tuple(sorted(set(days or ())))
+    if not days or len(days) == 7:
+        return ""
+    if days == (0, 1, 2, 3, 4):
+        return "weekdays"
+    if days == (5, 6):
+        return "weekends"
+    names = [_DAY_NAMES[d].title() + "s" for d in days]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def canonical_place(raw: str) -> str:
@@ -87,6 +142,10 @@ def parse(title: str) -> Parsed | None:
     for m in _PRIORITY_RE.finditer(title):
         priority = _PRIORITY_WORDS[m.group("word").lower()]
     title = _PRIORITY_RE.sub(" ", title).strip(" ,")
+    days: tuple[int, ...] = ()
+    if d := _DAYS_TAIL_RE.search(title):
+        days = _days(d.group("days"))
+        title = title[: d.start()]
 
     m = _TRIGGER_RE.search(title)
     if not m:
@@ -100,10 +159,18 @@ def parse(title: str) -> Parsed | None:
         else:
             return None
     text = title[: m.start()].strip(" ,.")
+    if not days and (d := _DAYS_BEFORE_RE.search(text)):  # "Gym bag on Mondays when I leave home"
+        days = _days(d.group("days"))
+        text = text[: d.start()].strip(" ,.")
+    if not days and (d := _DAYS_LEAD_RE.search(text)):
+        days = _days(d.group("days"))
+        text = text[d.end() :]
     text = re.sub(r"^(?:remind me to|remind me|reminder to)\s+", "", text, flags=re.IGNORECASE)
     if not text:
         return None
-    return Parsed(text=text[0].upper() + text[1:], place=canonical_place(raw_place), event=event, priority=priority)
+    return Parsed(
+        text=text[0].upper() + text[1:], place=canonical_place(raw_place), event=event, priority=priority, days=days
+    )
 
 
 def match_zones(place: str, zones: dict[str, str]) -> list[str]:
