@@ -1247,4 +1247,5 @@ h2 {
 }
 `;
 
-customElements.define("nudge-panel", NudgePanel);
+// An open app reloading the page after an update can load this file twice: define once.
+if (!customElements.get("nudge-panel")) customElements.define("nudge-panel", NudgePanel);
