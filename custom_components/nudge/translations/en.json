@@ -6,13 +6,21 @@
         "description": "Nudge watches a task list for things like \"Buy milk when I get home\" and reminds you when you arrive, until you tap Done.",
         "data": {
           "todo_entity": "Task list Gemini saves to",
-          "person": "Who to track",
-          "notify_service": "Phone to notify"
+          "person": "Who to track"
         },
         "data_description": {
           "todo_entity": "Usually your Google Tasks \"My Tasks\" list.",
-          "person": "Their zone changes trigger the reminders.",
-          "notify_service": "The Home Assistant Companion app on that phone."
+          "person": "Their zone changes trigger the reminders."
+        }
+      },
+      "phone": {
+        "title": "Which phone?",
+        "description": "Reminders go to this phone, and to its watch if one is paired.",
+        "data": {
+          "notify_service": "Phone to notify"
+        },
+        "data_description": {
+          "notify_service": "The Home Assistant Companion app on that phone. Pre-picked from the person's devices."
         }
       }
     },
@@ -24,25 +32,32 @@
   "options": {
     "step": {
       "init": {
-        "title": "Nudge settings",
-        "description": "How Nudge reminds you. Repeats keep going until you tap Done; set a repeat to 0 to be reminded just once.",
+        "title": "Nudge options",
+        "description": "How often Nudge repeats a reminder until you tap Done (0 = remind once). Low priority always reminds once. Repeats that fall in quiet hours wait until they end; urgent ones still ring. Set start and end the same to turn quiet hours off.",
         "data": {
-          "notify_service": "Phone to notify",
-          "already_there": "If you're already there when you add a reminder",
-          "repeat_low": "Repeat low priority every",
-          "repeat_normal": "Repeat normal reminders every",
-          "repeat_high": "Repeat important reminders every",
-          "repeat_urgent": "Repeat urgent reminders every",
-          "snooze_minutes": "Snooze button length"
+          "repeat_normal": "Normal: repeat every",
+          "repeat_high": "High: repeat every",
+          "repeat_urgent": "Urgent: repeat every",
+          "snooze_minutes": "Snooze button",
+          "already_there": "If you're already there when you make the reminder",
+          "quiet_start": "Quiet hours start",
+          "quiet_end": "Quiet hours end",
+          "claude_api_key": "Anthropic API key (optional)",
+          "claude_daily_cap": "Claude: max calls a day",
+          "auto_zones": "Find unknown places on OpenStreetMap",
+          "zone_search_km": "Search this far from home",
+          "zone_radius_m": "Size of new zones",
+          "refresh_seconds": "Fetch Google Tasks every",
+          "extra_lists": "Also read these lists"
         },
         "data_description": {
-          "notify_service": "The Home Assistant Companion app on that phone.",
-          "already_there": "For example, saying \"remind me to feed the cat when I get home\" while you're at home.",
-          "repeat_low": "Minutes. 0 means remind once.",
-          "repeat_normal": "Minutes. 0 means remind once.",
-          "repeat_high": "Minutes, for reminders with \"important\". 0 means remind once.",
-          "repeat_urgent": "Minutes, for reminders with \"urgent\". 0 means remind once.",
-          "snooze_minutes": "Minutes the snooze button on a notification waits before reminding again."
+          "claude_api_key": "When the built-in rules can't read a task, Nudge logs it and asks Claude Haiku (cheapest model, about $0.0001 a task, once per task). Leave empty to use the rules only.",
+          "claude_daily_cap": "Stops asking Claude for the rest of the day after this many calls. 0 = never ask.",
+          "auto_zones": "When a reminder names a place with no zone, Nudge looks it up near home and asks on your phone: Use it / I'm here now. Off: you only get the I'm here now button.",
+          "zone_search_km": "Only places within this distance of home are suggested.",
+          "zone_radius_m": "Radius of zones Nudge creates. 150 m suits a shop; make it bigger for a campus or a mall.",
+          "refresh_seconds": "Home Assistant only fetches Google Tasks every 30 minutes on its own. Each fetch is one Google API call: 30 s (the minimum) is about 2,880 a day, well inside the free 50,000.",
+          "extra_lists": "Besides your main task list. A list named after a zone (Home, Work) counts as that zone's to-do list: everything on it shows up when you're there. Not set: every list named after a zone."
         }
       }
     }
@@ -50,8 +65,105 @@
   "selector": {
     "already_there": {
       "options": {
-        "now": "Remind me straight away",
-        "next": "Wait until I next arrive"
+        "next": "Wait until the next time I arrive",
+        "now": "Remind me right away"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "reminders": {
+        "name": "Reminders"
+      }
+    }
+  },
+  "services": {
+    "done": {
+      "name": "Mark done",
+      "description": "Ticks a reminder off: clears it from the phone and completes the task in the list.",
+      "fields": {
+        "uid": {
+          "name": "Reminder id",
+          "description": "The uid from the reminders sensor."
+        }
+      }
+    },
+    "snooze": {
+      "name": "Snooze",
+      "description": "Reminds again after the snooze time from Nudge options.",
+      "fields": {
+        "uid": {
+          "name": "Reminder id",
+          "description": "The uid from the reminders sensor."
+        }
+      }
+    },
+    "set_place": {
+      "name": "Set place",
+      "description": "Saves a spot as the zone for a reminder whose place Nudge could not find (zone size from Nudge options).",
+      "fields": {
+        "uid": {
+          "name": "Reminder id",
+          "description": "The uid from the reminders sensor."
+        },
+        "latitude": {
+          "name": "Latitude",
+          "description": "Where the place is."
+        },
+        "longitude": {
+          "name": "Longitude",
+          "description": "Where the place is."
+        }
+      }
+    },
+    "move_to_place": {
+      "name": "Move to a zone",
+      "description": "Puts a task on a zone's to-do list by renaming it in the task list (\"Fix the door\" becomes \"Fix the door at Home\"). Without a zone it becomes a plain task again.",
+      "fields": {
+        "uid": {
+          "name": "Task id",
+          "description": "The task's uid in the task list."
+        },
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's name (\"home\", \"Costco\"). Leave empty for no place."
+        }
+      }
+    },
+    "set_place_options": {
+      "name": "Zone to-do timing",
+      "description": "When a zone's to-do list shows on the phone: after this many minutes there (0 = on arrival), whether at most once a day, and set times of day when it shows again while you are there.",
+      "fields": {
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's name (\"home\", \"Costco\")."
+        },
+        "delay_minutes": {
+          "name": "Minutes there first",
+          "description": "0 = right on arrival."
+        },
+        "once_a_day": {
+          "name": "Once a day",
+          "description": "Show it at most once a day."
+        },
+        "times": {
+          "name": "Set times",
+          "description": "Times of day (24 h, e.g. 10:00 and 14:00) when the list shows again if you are there and it isn't empty. Skipped in quiet hours. An empty list clears them."
+        }
+      }
+    },
+    "set_category": {
+      "name": "Set category",
+      "description": "Puts a task in a category such as Errands or Chores (a new name is added to the choices). Leave the category empty to clear it.",
+      "fields": {
+        "uid": {
+          "name": "Task id",
+          "description": "The task's uid in its list."
+        },
+        "category": {
+          "name": "Category",
+          "description": "The category's name. Empty = none."
+        }
       }
     }
   }

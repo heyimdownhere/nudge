@@ -1,0 +1,3 @@
+# False alarms for the sensitive-file hook
+# Vendored MapLibre GL (BSD-3): SVG path numbers look like coordinates
+custom_components/nudge/frontend/maplibre/maplibre-gl.js

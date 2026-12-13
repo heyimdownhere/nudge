@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- A phone's notification shade with example Nudge notifications, for the README.
+     Titles, text and buttons are the ones engine.py sends; the look is a generic Android shade. -->
+<html><head><meta charset="utf-8">
+<style>
+  html, body { margin:0; height:100%; font-family: Roboto, system-ui, sans-serif; color:#eef1f4; }
+  body { background: linear-gradient(170deg, #1d2b36 0%, #0c1218 60%, #0a0f14 100%); padding:0 12px; box-sizing:border-box; }
+  .status { display:flex; justify-content:space-between; padding:14px 10px 0; font-size:14px; font-weight:500; }
+  .clock { font-size:44px; font-weight:300; padding:22px 10px 0; letter-spacing:-1px; }
+  .date { font-size:14px; color:#b7c0c8; padding:2px 10px 18px; }
+  .n { background:#232b33; border-radius:24px; padding:14px 16px 12px; margin-bottom:8px; }
+  .app { display:flex; align-items:center; gap:8px; font-size:12px; color:#aab3bb; }
+  .app .ic { width:20px; height:20px; border-radius:50%; background:#18bcf2; display:grid; place-items:center; }
+  .app .ic svg { width:13px; height:13px; fill:#fff; }
+  .t { font-size:15px; font-weight:500; margin-top:8px; }
+  .m { font-size:14px; color:#c9d1d8; margin-top:3px; line-height:1.4; white-space:pre-line; }
+  .b { display:flex; gap:6px; margin-top:12px; flex-wrap:wrap; }
+  .b span { font-size:13px; font-weight:500; color:#9fd8ff; background:#2c3640; border-radius:999px; padding:8px 12px; }
+  .sticky { box-shadow: inset 3px 0 0 #ff7a45; }
+</style></head><body>
+<div class="status"><span>8:42</span><span>5G ▲▼ 84%</span></div>
+<div class="clock">8:42</div>
+<div class="date">Saturday, December 12</div>
+<div id="list"></div>
+<script>
+  const ha = `<svg viewBox="0 0 24 24"><path d="M12 2 2 11h3v9h14v-9h3z"/></svg>`;
+  const n = (title, msg, buttons, when = "now", cls = "") => `<div class="n ${cls}">
+    <div class="app"><span class="ic">${ha}</span>Home Assistant · ${when}</div>
+    <div class="t">${title}</div><div class="m">${msg}</div>
+    <div class="b">${buttons.map((b) => `<span>${b}</span>`).join("")}</div></div>`;
+  document.getElementById("list").innerHTML = [
+    n("📍 At Home · reminder 2", "Take the bins out", ["✅ Done", "⏰ 15 min"]),
+    n("📋 At Costco: 3 to-dos", "• Batteries\n• Paper towels\n• Coffee beans", ["✅ All done", "⏰ 1 h", "📋 Open"], "12m"),
+    n("📍 Where is Maple Street Library?",
+      "For “Return the library books”. Closest match: Maple Street Library, 2.1 mi from home. Save it as the “Maple Street Library” zone? Or pick the spot on the map.",
+      ["✅ Use it", "📍 I'm here now", "🗺️ Pick on map"], "1h"),
+  ].join("");
+</script>
+</body></html>

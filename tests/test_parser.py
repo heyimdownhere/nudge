@@ -37,9 +37,43 @@ class ParseTest(unittest.TestCase):
         self.check("Urgent take pills when I get home", "Take pills", "home", priority="urgent")
         self.check("Pay rent when I get home, important", "Pay rent", "home", priority="high")
         self.check("Water plants when I get home low priority", "Water plants", "home", priority="low")
+        # Gemini often keeps a colon or dash after the word (README: "Urgent: ...")
+        self.check("Urgent: take pills when I get home", "Take pills", "home", priority="urgent")
+        self.check("Important - pay rent when I get home", "Pay rent", "home", priority="high")
+        self.check("Important\u2014pay rent when I get home", "Pay rent", "home", priority="high")
 
     def test_prefix_stripped(self):
         self.check("Remind me to buy milk when I get home", "Buy milk", "home")
+
+    def test_more_phrasings(self):
+        self.check("Buy milk when I get back", "Buy milk", "home")
+        self.check("Buy milk next time I'm at Target", "Buy milk", "target")
+        self.check("Buy milk the next time I'm at the gym", "Buy milk", "gym")
+        self.check("Buy milk when I get to my apartment", "Buy milk", "apartment")
+        self.check("Buy milk when I get to my place", "Buy milk", "home")
+        self.check("Buy milk when I get home tonight", "Buy milk", "home")
+        self.check("Buy milk when I get to work this morning", "Buy milk", "work")
+        self.check("Buy milk as I leave work", "Buy milk", "work", event="leave")
+        self.check("Buy milk when I'm leaving work", "Buy milk", "work", event="leave")
+        self.check("Buy milk as I'm leaving the gym", "Buy milk", "gym", event="leave")
+        self.check("Pick up gas when I get home", "Pick up gas", "home")  # "as" inside "gas"
+        self.check("Get stamps when I get to Mike's work", "Get stamps", "mike's work")
+
+    def test_over_at(self):
+        self.check("Grab coffee beans once I'm over at the coffee place", "Grab coffee beans", "coffee place")
+        self.check("Get gas when I'm down at the station", "Get gas", "train")
+
+    def test_gemini_rewrites_without_i(self):
+        # What Gemini actually saved on 2026-12-12 for "remind me to test Nudge when I leave home"
+        self.check("Test Nudge when leaving home", "Test Nudge", "home", event="leave")
+        self.check("Buy milk upon arriving home", "Buy milk", "home")
+        self.check("Buy milk when arriving at the gym", "Buy milk", "gym")
+        self.check("Buy milk when getting home", "Buy milk", "home")
+        self.check("Buy milk when getting back", "Buy milk", "home")
+        self.check("Buy milk when at the gym", "Buy milk", "gym")
+        self.check("Buy milk when back home", "Buy milk", "home")
+        self.check("Buy milk on leaving work", "Buy milk", "work", event="leave")
+        self.check("Lock the door before leaving the house", "Lock the door", "home", event="leave")
 
     def test_not_a_location_reminder(self):
         for title in ("Buy milk", "Call mum tomorrow at 6", "when I get home", "Buy milk when I"):
@@ -68,3 +102,26 @@ class MatchZonesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ListItemTest(unittest.TestCase):
+    def item(self, title):
+        r = parser.parse_list_item(title)
+        return (r.text, r.place) if r else None
+
+    def test_items(self):
+        self.assertEqual(self.item("Batteries at Costco"), ("Batteries", "costco"))
+        self.assertEqual(self.item("Get batteries at Costco"), ("Get batteries", "costco"))  # what Gemini saves
+        self.assertEqual(self.item("Paper towels at the store"), ("Paper towels", "store"))
+        self.assertEqual(self.item("Print the report at work"), ("Print the report", "work"))
+        self.assertEqual(self.item("Return the dish at Mom's house"), ("Return the dish", "mom's house"))
+        self.assertEqual(self.item("Pick up the package @ the post office"), ("Pick up the package", "post office"))
+
+    def test_not_items(self):
+        for title in (
+            "Call mom at 6", "Meeting at 3:30", "Dinner at noon", "Call Mike at lunch", "Pay rent at the end of the month",
+            "Look at the car", "Get better at chess", "Check the oven at once", "Call at night", "Run at least 2 miles",
+            "Batteries when I get to Costco",  # a reminder, not a list item
+            "Renew passport", "Gym at five", "Dentist at Tuesday 3pm",
+        ):
+            self.assertIsNone(parser.parse_list_item(title), title)
