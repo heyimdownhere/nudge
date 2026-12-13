@@ -35,7 +35,7 @@ async def tap(hass, action):
 
 
 def lists(world):
-    return [n for n in world.shown if n["title"].startswith("🛒")]
+    return [n for n in world.shown if n["title"].startswith("📋")]
 
 
 # -- place to-do lists ---------------------------------------------------------
@@ -49,17 +49,17 @@ async def test_list_shows_on_every_arrival_until_checked_off(hass, world):
     assert {u: r["kind"] for u, r in eng.reminders.items() if r.get("kind")} == {"a": "list", "b": "list"}
     await move(hass, "Gym")
     n = lists(world)[-1]
-    assert n["title"] == "🛒 At Gym: 2 on your list"
+    assert n["title"] == "📋 At Gym: 2 to-dos"
     assert n["message"] == "• Batteries\n• Get towels"
-    assert [a["title"] for a in n["data"]["actions"]] == ["✅ All done", "📋 Open list"]
-    assert n["data"]["actions"][1] == {"action": "URI", "title": "📋 Open list", "uri": "app://com.google.android.apps.tasks"}
+    assert [a["title"] for a in n["data"]["actions"]] == ["✅ All done", "⏰ 1 h", "📋 Open"]
+    assert n["data"]["actions"][2] == {"action": "URI", "title": "📋 Open", "uri": "/nudge"}
     await move(hass, "not_home")
     assert "nudge-list-Gym" in world.cleared  # leaving clears it
     # Ticked off one in Google Tasks: next arrival shows only what's left.
     world.items = [i for i in world.items if i["uid"] != "a"]
     await eng.async_sync()
     await move(hass, "Gym")
-    assert lists(world)[-1]["message"] == "• Get towels" and lists(world)[-1]["title"] == "🛒 At Gym: 1 on your list"
+    assert lists(world)[-1]["message"] == "• Get towels" and lists(world)[-1]["title"] == "📋 At Gym: 1 to-do"
     # Nags? No: no repeats while there.
     shown = len(lists(world))
     eng._on_tick(__import__("homeassistant.util.dt", fromlist=["utcnow"]).utcnow())

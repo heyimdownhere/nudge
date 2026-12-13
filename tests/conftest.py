@@ -72,6 +72,10 @@ async def world(hass: HomeAssistant) -> FakeWorld:
         w.updated.append(dict(call.data))
         if call.data.get("status") == "completed":
             w.items = [i for i in w.items if i["uid"] != call.data["item"]]
+        if "rename" in call.data:
+            for i in w.items:
+                if i["uid"] == call.data["item"]:
+                    i["summary"] = call.data["rename"]
 
     async def update_entity(call: ServiceCall):
         w.refreshes += 1

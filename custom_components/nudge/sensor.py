@@ -63,6 +63,8 @@ class NudgeRemindersSensor(SensorEntity):
                     "times_reminded": rem["count"],
                     "next_at": rem["next_at"],
                     "suggestion": rem.get("suggestion"),  # OpenStreetMap guess for a place with no zone
+                    # the name the person's state shows there ("home", "Costco"); key of place_options
+                    "zone": self._engine._zone_state(rem["zones"][0]) if rem["zones"] else None,
                 }
             )
         # Reminding first, then the rest by text
@@ -77,6 +79,7 @@ class NudgeRemindersSensor(SensorEntity):
             "todo_entity": self._engine.todo,
             "snooze_minutes": int(self._engine.snooze.total_seconds() // 60),
             "zone_radius_m": self._engine.zone_radius,
+            "place_options": self._engine.place_options(),  # zone -> {"delay": min, "daily": bool}
             "reminding": sum(i["status"] == "reminding" for i in items),
             "claude_fallback": "on" if claude.enabled else "off",
             "claude_calls_today": claude.today.get("calls", 0) if claude.today.get("date") else 0,

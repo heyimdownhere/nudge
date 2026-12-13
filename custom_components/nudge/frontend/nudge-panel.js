@@ -95,14 +95,16 @@ class NudgePanel extends HTMLElement {
     const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
     // Plain to-dos: open tasks Nudge doesn't track (a task with a place is a reminder above).
     const tracked = new Set(sensors.flatMap((s) => (s.attributes.reminders || []).map((r) => r.uid)));
-    const plain = this._todos
-      .filter((t) => !tracked.has(t.uid) && !this._gone.has(t.uid))
-      .map((t) => ({ uid: t.uid, text: t.summary, due: t.due || null, todo, plain: true }))
-      .sort(byDue);
+    const plain = mergeCopies(
+      this._todos
+        .filter((t) => !tracked.has(t.uid) && !this._gone.has(t.uid))
+        .map((t) => ({ uid: t.uid, text: t.summary, due: t.due || null, todo, plain: true }))
+    ).sort(byDue);
     return {
       found: sensors.length > 0,
       todo,
       plain,
+      placeOptions: sensors.map((s) => s.attributes.place_options).find(Boolean) || {},
       reminding: items.filter((i) => i.status === "reminding"),
       noZone: items.filter((i) => i.status === "no zone"),
       waiting: items.filter((i) => i.status === "waiting"),
@@ -139,13 +141,13 @@ class NudgePanel extends HTMLElement {
     this._render();
     try {
       if (item && item.plain) {
-        // A plain to-do: Nudge has nothing to do with it, so tick it off in the list itself.
-        await this._hass.callService("todo", "update_item", { item: uid, status: "completed" }, { entity_id: item.todo });
+        // A plain to-do: Nudge has nothing to do with it, so tick it off (every copy) in the list itself.
+        await this._setStatus(item, "completed");
       } else {
         await this._hass.callService("nudge", service, { uid });
       }
       if (service === "done") {
-        this._gone.add(uid);
+        for (const u of item?.uids || [uid]) this._gone.add(u);
         if (item) this._undoToast(item);
       }
     } catch (err) {
@@ -411,8 +413,8 @@ class NudgePanel extends HTMLElement {
             text: "Undo",
             action: async () => {
               try {
-                await this._hass.callService("todo", "update_item", { item: item.uid, status: "needs_action" }, { entity_id: item.todo });
-                this._gone.delete(item.uid);
+                await this._setStatus(item, "needs_action");
+                for (const u of item.uids || [item.uid]) this._gone.delete(u);
                 if (item.plain) this._loadTodos(item.todo);
                 this._render();
               } catch (err) {
@@ -425,6 +427,13 @@ class NudgePanel extends HTMLElement {
         composed: true,
       })
     );
+  }
+
+  // Every copy of a (merged) task, or just the one.
+  async _setStatus(item, status) {
+    for (const u of item.uids || [item.uid]) {
+      await this._hass.callService("todo", "update_item", { item: u, status }, { entity_id: item.todo });
+    }
   }
 
   _toast(message) {
@@ -480,6 +489,11 @@ class NudgePanel extends HTMLElement {
         this._todoOpen = !this._todoOpen;
         return void this._render();
       }
+      const edit = e.target.closest("[data-edit]");
+      if (edit) return void this._openTodo(edit.dataset.edit);
+      const timing = e.target.closest("[data-timing]");
+      if (timing) return void this._openTiming(timing.dataset.timing);
+      if (e.target.closest("[data-clear-old]")) return void this._openClearOld();
       const btn = e.target.closest("[data-uid]");
       if (btn) this._act(btn.dataset.uid, btn.dataset.act);
     });
@@ -536,7 +550,7 @@ class NudgePanel extends HTMLElement {
       html += groupBy(d.waiting).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "waiting")}</div>`).join("");
     }
     if (show("lists") && d.lists.length) {
-      html += `<h2>Lists</h2>`;
+      html += `<h2>Place to-dos</h2>`;
       html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
     }
     if (show("todo") && d.plain.length) html += this._todoBlock(d.plain);
@@ -589,27 +603,206 @@ class NudgePanel extends HTMLElement {
       </div>`, "card-swipe");
   }
 
-  // Tasks without a place, oldest due date first (overdue on top), undated last. Long lists
-  // show the first TODO_SHOWN with "Show all"; the To-do filter box shows everything.
+  // Tasks without a place, in groups by due date: Overdue (most recent first, the first
+  // LATE_SHOWN unless opened), Today, Upcoming, No date. Copies of one task are one row.
   _todoBlock(items) {
-    const all = this._todoOpen || this._filter === "todo";
-    const rows = (all ? items : items.slice(0, TODO_SHOWN))
-      .map((t) => {
-        const busy = this._busy.has(t.uid);
-        const due = dueLabel(t.due);
-        return swipeable(t.uid, `
-          <div class="row swipe-front ${busy ? "busy" : ""}">
-            <button class="tick" title="Done" aria-label="Mark ${esc(t.text)} done" data-uid="${esc(t.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
-            <div class="row-text">${esc(t.text)}</div>
-            ${due ? `<span class="due ${due.kind}">${esc(due.text)}</span>` : ""}
-          </div>`);
-      })
+    const groups = { late: [], today: [], soon: [], none: [] };
+    for (const t of items) groups[dueGroup(t.due)].push(t);
+    groups.late.reverse();
+    const open = this._todoOpen || this._filter === "todo";
+    const old = oldTodos(items);
+    const row = (t) => {
+      const busy = this._busy.has(t.uid);
+      const due = dueLabel(t.due);
+      const copies = t.uids.length > 1 ? `<span class="copies" title="In your list ${t.uids.length} times">×${t.uids.length}</span>` : "";
+      return swipeable(t.uid, `
+        <div class="row swipe-front ${busy ? "busy" : ""}">
+          <button class="tick" title="Done" aria-label="Mark ${esc(t.text)} done" data-uid="${esc(t.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
+          <div class="row-text editable" data-edit="${esc(t.uid)}" title="Due date, zone">${esc(t.text)}${copies}</div>
+          ${due && dueGroup(t.due) !== "today" ? `<span class="due ${due.kind}">${esc(due.text)}</span>` : ""}
+        </div>`);
+    };
+    let html = "";
+    for (const [key, label] of [["late", "Overdue"], ["today", "Today"], ["soon", "Upcoming"], ["none", "No date"]]) {
+      const list = groups[key];
+      if (!list.length) continue;
+      const shown = key === "late" && !open ? list.slice(0, LATE_SHOWN) : list;
+      html += `<div class="sub ${key}">${label}<span class="count">${list.length}</span></div>${shown.map(row).join("")}`;
+      if (key === "late" && list.length > LATE_SHOWN && this._filter !== "todo") {
+        html += `<button class="more" data-more>${open ? "Show fewer" : `Show all ${list.length} overdue`}</button>`;
+      }
+      if (key === "late" && old.length) {
+        html += `<button class="more quiet" data-clear-old><ha-icon icon="mdi:broom"></ha-icon>Clear ${old.length} overdue more than ${OLD_DAYS} days</button>`;
+      }
+    }
+    return `<h2>To-do</h2><div class="card todo">${html}</div>`;
+  }
+
+  // -- sheets: a to-do's date and zone, a zone's timing, clearing old to-dos ----------
+
+  _sheet(titleText, sub, body) {
+    this.shadowRoot.querySelector(".sheet")?.remove();
+    const sheet = document.createElement("div");
+    sheet.className = "sheet small";
+    sheet.innerHTML = `
+      <div class="sheet-box" role="dialog" aria-label="${esc(titleText)}">
+        <div class="sheet-head">
+          <div><div class="sheet-title">${esc(titleText)}</div><div class="sheet-sub">${sub}</div></div>
+          <button class="x" aria-label="Close"><ha-icon icon="mdi:close"></ha-icon></button>
+        </div>
+        <div class="sheet-body">${body}</div>
+      </div>`;
+    this.shadowRoot.appendChild(sheet);
+    const close = () => sheet.remove();
+    sheet.querySelector(".x").addEventListener("click", close);
+    sheet.addEventListener("click", (e) => e.target === sheet && close());
+    return { sheet, close };
+  }
+
+  // Zones by the name the person's state shows there ("home", "Costco"): Home first, then A to Z.
+  _zoneNames() {
+    return Object.values(this._hass.states)
+      .filter((st) => st.entity_id.startsWith("zone."))
+      .map((st) => (st.entity_id === "zone.home" ? "home" : st.attributes.friendly_name || st.entity_id.slice(5)))
+      .sort((a, b) => (a === "home" ? -1 : b === "home" ? 1 : a.localeCompare(b)));
+  }
+
+  // Runs a change from a sheet: busy while it runs, toast after, the list re-read.
+  async _change(close, work, okText) {
+    try {
+      await work();
+      close();
+      this._toast(okText);
+    } catch (err) {
+      this._toast(`Couldn't do that: ${err.message || err}`);
+    }
+    this._loadTodos(this._data().todo);
+  }
+
+  _openTodo(uid) {
+    const item = this._item(uid);
+    if (!item) return;
+    const zones = this._zoneNames();
+    const here = item.plain ? null : item.zone;
+    const due = item.plain ? dueLabel(item.due) : null;
+    const extra = item.plain ? item.uids.slice(1) : [];
+    const dueOpts = [["Today", 0], ["Tomorrow", 1], ["Next week", 7]]
+      .map(([label, d]) => `<button class="opt" data-due="${dayIso(d)}">${label}</button>`)
       .join("");
-    const more =
-      items.length <= TODO_SHOWN || this._filter === "todo"
-        ? ""
-        : `<button class="more" data-more>${this._todoOpen ? "Show fewer" : `Show all ${items.length}`}</button>`;
-    return `<h2>To-do</h2><div class="card todo">${rows}${more}</div>`;
+    const body = `
+      ${item.plain ? `
+        <div class="sec">Due</div>
+        <div class="opts">${dueOpts}
+          <label class="opt date"><ha-icon icon="mdi:calendar"></ha-icon><input type="date" value="${esc(item.due || "")}" aria-label="Pick a date"></label>
+          ${item.due ? `<button class="opt ghosted" data-due="">No date</button>` : ""}</div>` : ""}
+      <div class="sec">${item.plain ? "Put it on a zone's list" : "Move to another zone"}</div>
+      <div class="sec-note">${item.plain
+        ? "It then shows on your phone when you're there (renamed “… at Home” in your task list)."
+        : "Or take it off, back to a plain to-do."}${extra.length ? " The extra copies are ticked off." : ""}</div>
+      <div class="opts">${zones.map((z) => `<button class="opt ${z === here ? "on" : ""}" data-zone="${esc(z)}" ${z === here ? "disabled" : ""}><ha-icon icon="${z === "home" ? ICON_HOME : ICON_PLACE}"></ha-icon>${esc(title(z))}</button>`).join("")}
+        ${item.plain ? "" : `<button class="opt ghosted" data-zone="">No place</button>`}</div>
+      ${extra.length ? `
+        <div class="sec">In your list ${item.uids.length} times</div>
+        <div class="opts"><button class="opt" data-merge><ha-icon icon="mdi:merge"></ha-icon>Merge into one</button></div>` : ""}`;
+    const sub = item.plain ? (due ? `Due: ${esc(due.text)}` : "No due date") : `On ${esc(title(item.place))}'s list`;
+    const { sheet, close } = this._sheet(item.text, sub, body);
+    const dropExtra = async () => {
+      for (const u of extra) {
+        await this._hass.callService("todo", "update_item", { item: u, status: "completed" }, { entity_id: item.todo });
+        this._gone.add(u);
+      }
+    };
+    const setDue = (value) =>
+      this._change(close, async () => {
+        for (const u of item.uids) {
+          await this._hass.callService("todo", "update_item", { item: u, due_date: value || null }, { entity_id: item.todo });
+        }
+      }, value ? `Due: ${dueLabel(value).text}` : "Due date removed");
+    sheet.querySelectorAll("[data-due]").forEach((b) => b.addEventListener("click", () => setDue(b.dataset.due)));
+    sheet.querySelector('input[type="date"]')?.addEventListener("change", (e) => e.target.value && setDue(e.target.value));
+    sheet.querySelectorAll("[data-zone]").forEach((b) =>
+      b.addEventListener("click", () => {
+        const zone = b.dataset.zone;
+        this._change(close, async () => {
+          await dropExtra();
+          await this._hass.callService("nudge", "move_to_place", { uid: item.uid, zone });
+        }, zone ? `On ${title(zone)}'s list now` : "Back to a plain to-do");
+      })
+    );
+    sheet.querySelector("[data-merge]")?.addEventListener("click", () => this._change(close, dropExtra, "Merged into one"));
+  }
+
+  _openTiming(zone) {
+    const cur = this._data().placeOptions[zone] || { delay: 0, daily: false };
+    let delay = cur.delay;
+    const body = `
+      <div class="sec">Show the list on your phone</div>
+      <div class="opts">${DELAYS.map((d) => `<button class="opt ${d === delay ? "on" : ""}" data-delay="${d}">${d ? `After ${d} min` : "On arrival"}</button>`).join("")}</div>
+      <div class="sec-note">After some time there: nothing is sent if you leave sooner. Quiet hours hold it till morning.</div>
+      <label class="check"><input type="checkbox" ${cur.daily ? "checked" : ""}> At most once a day</label>
+      <div class="sheet-foot"><div class="picked"></div><button class="save">Save</button></div>`;
+    const { sheet, close } = this._sheet(`${title(zone)} to-dos`, "When they show up", body);
+    sheet.querySelectorAll("[data-delay]").forEach((b) =>
+      b.addEventListener("click", () => {
+        delay = +b.dataset.delay;
+        sheet.querySelectorAll("[data-delay]").forEach((o) => o.classList.toggle("on", o === b));
+      })
+    );
+    sheet.querySelector(".save").addEventListener("click", () => {
+      const daily = sheet.querySelector(".check input").checked;
+      this._change(close, () => this._hass.callService("nudge", "set_place_options", { zone, delay_minutes: delay, once_a_day: daily }),
+        `${title(zone)}: ${timingLabel({ delay, daily }).toLowerCase()}`);
+    });
+  }
+
+  _openClearOld() {
+    const d = this._data();
+    const old = oldTodos(d.plain);
+    if (!old.length) return;
+    const body = `
+      <div class="old-list">${old.map((t) => `<div class="old-row"><span>${esc(t.text)}</span><span class="due late">${esc(dueLabel(t.due).text)}</span></div>`).join("")}</div>
+      <div class="sheet-foot"><div class="picked">They're ticked off in your task list. Undo brings them back.</div>
+        <button class="save"><ha-icon icon="mdi:broom"></ha-icon>Tick off ${old.length}</button></div>`;
+    const { sheet, close } = this._sheet(`Clear ${old.length} old to-dos?`, `Overdue more than ${OLD_DAYS} days`, body);
+    sheet.querySelector(".save").addEventListener("click", async () => {
+      sheet.querySelector(".save").disabled = true;
+      const done = [];
+      try {
+        for (const t of old) {
+          await this._setStatus(t, "completed");
+          for (const u of t.uids) this._gone.add(u);
+          done.push(t);
+        }
+      } catch (err) {
+        this._toast(`Stopped after ${done.length}: ${err.message || err}`);
+      }
+      close();
+      this._render();
+      if (done.length) this._bulkUndo(done);
+    });
+  }
+
+  _bulkUndo(items) {
+    this.dispatchEvent(
+      new CustomEvent("hass-notification", {
+        detail: {
+          message: `Cleared ${items.length} old to-dos`,
+          duration: 8000,
+          action: {
+            text: "Undo",
+            action: async () => {
+              for (const t of items) {
+                await this._setStatus(t, "needs_action");
+                for (const u of t.uids) this._gone.delete(u);
+              }
+              this._loadTodos(this._data().todo);
+            },
+          },
+        },
+        bubbles: true,
+        composed: true,
+      })
+    );
   }
 
   _placeBlock(place, rs, kind) {
@@ -622,7 +815,7 @@ class NudgePanel extends HTMLElement {
         return swipeable(r.uid, `
           <div class="row swipe-front ${busy ? "busy" : ""}">
             <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
-            <div class="row-text">${prio(r.priority)}${esc(r.text)}</div>
+            <div class="row-text ${kind === "list" ? "editable" : ""}" ${kind === "list" ? `data-edit="${esc(r.uid)}" title="Move to another zone"` : ""}>${prio(r.priority)}${esc(r.text)}</div>
             ${trigger}
           </div>`);
       })
@@ -633,13 +826,17 @@ class NudgePanel extends HTMLElement {
           <span class="place-name">${esc(title(place))}</span>
           ${kind === "no-zone"
             ? `<button class="pick" data-uid="${esc(rs[0].uid)}" data-act="map"><ha-icon icon="mdi:map-marker-plus-outline"></ha-icon>Pick on map</button>`
+            : kind === "list" && rs[0].zone
+            ? `<button class="timing" data-timing="${esc(rs[0].zone)}" title="When this list shows on your phone"><ha-icon icon="mdi:timer-outline"></ha-icon>${esc(timingLabel(this._data().placeOptions[rs[0].zone]))}</button>`
             : `<span class="count">${rs.length}</span>`}</div>
         ${rows}
       </div>`;
   }
 }
 
-const TODO_SHOWN = 8;
+const LATE_SHOWN = 5; // overdue to-dos shown before "Show all"
+const OLD_DAYS = 60; // "Clear old" offers to-dos overdue longer than this
+const DELAYS = [0, 5, 10, 20, 30, 60]; // minutes there before a zone's list shows
 
 // Google Tasks due dates are days ("2026-12-12"): compare them as local calendar days.
 function parseDay(due) {
@@ -651,7 +848,7 @@ function dueLabel(due) {
   if (!due || !/^\d{4}-\d\d-\d\d/.test(due)) return null;
   const day = parseDay(due);
   const now = new Date();
-  const n = Math.round((day - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  const n = daysFromToday(due);
   const date = day.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
@@ -660,6 +857,48 @@ function dueLabel(due) {
   if (n < 0) return { kind: "late", text: n === -1 ? "Yesterday" : date };
   if (n === 0) return { kind: "today", text: "Today" };
   return { kind: "", text: n === 1 ? "Tomorrow" : date };
+}
+
+function dayIso(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function daysFromToday(due) {
+  const now = new Date();
+  return Math.round((parseDay(due) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+}
+
+function dueGroup(due) {
+  if (!due) return "none";
+  const n = daysFromToday(due);
+  return n < 0 ? "late" : n === 0 ? "today" : "soon";
+}
+
+function oldTodos(items) {
+  return items.filter((t) => t.due && daysFromToday(t.due) < -OLD_DAYS);
+}
+
+// The same task added more than once ("take my vitamins" twice) is one row; ticking it
+// off completes every copy. The row keeps the latest due date.
+function mergeCopies(items) {
+  const byText = new Map();
+  for (const t of items) {
+    const k = t.text.toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ").trim();
+    const seen = byText.get(k);
+    if (!seen) byText.set(k, { ...t, uids: [t.uid] });
+    else {
+      seen.uids.push(t.uid);
+      if (t.due && (!seen.due || t.due > seen.due)) seen.due = t.due;
+    }
+  }
+  return [...byText.values()];
+}
+
+function timingLabel(o) {
+  if (!o) return "On arrival";
+  return (o.delay ? `After ${o.delay} min` : "On arrival") + (o.daily ? " · once a day" : "");
 }
 
 function byDue(a, b) {
@@ -901,6 +1140,41 @@ h2 {
 .chip.low { background: rgba(127,127,127,.18); color: var(--muted); }
 .card.warn { border-color: rgba(255,176,32,.3); }
 .card.todo { padding: 4px 0; }
+.sub {
+  display: flex; align-items: center; gap: 8px; padding: 12px 14px 4px; font-size: 12px; font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+}
+.sub + .swipe, .card.todo > .swipe + .sub { margin-top: 0; }
+.card.todo > .more + .sub, .card.todo > .swipe + .sub { border-top: 1px solid var(--line); margin-top: 6px; }
+.sub.late { color: var(--nudge-red); }
+.sub.today { color: var(--nudge-amber); }
+.editable { cursor: pointer; }
+.copies { margin-left: 8px; font-size: 12px; color: var(--muted); background: rgba(127,127,127,.14); border-radius: 999px; padding: 1px 7px; vertical-align: 1px; }
+.more.quiet { color: var(--muted); font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.more.quiet ha-icon { --mdc-icon-size: 17px; }
+.timing {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 4px 10px;
+  border: 1px solid var(--line); background: rgba(127,127,127,.1); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+}
+.timing ha-icon { --mdc-icon-size: 15px; }
+.sheet.small .sheet-box { height: auto; max-height: 88vh; }
+.sheet-body { overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
+.sec { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 14px 16px 6px; }
+.sec-note { font-size: 13px; color: var(--muted); margin: -2px 16px 8px; line-height: 1.35; }
+.opts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 6px; }
+.opt {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 8px 14px; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(127,127,127,.1); color: var(--text); font: inherit; font-size: 14px;
+}
+.opt ha-icon { --mdc-icon-size: 17px; color: var(--nudge-green); }
+.opt.on { border-color: var(--nudge-green); background: rgba(47,211,107,.15); }
+.opt.ghosted { background: none; color: var(--muted); }
+.opt.date { padding: 4px 6px 4px 12px; }
+.opt.date input { background: none; border: 0; color: var(--text); font: inherit; font-size: 14px; color-scheme: dark; }
+.check { display: flex; align-items: center; gap: 10px; margin: 10px 16px 14px; font-size: 15px; }
+.check input { width: 20px; height: 20px; accent-color: var(--nudge-green); }
+.old-list { max-height: 50vh; overflow: auto; margin: 4px 16px 8px; }
+.old-row { display: flex; gap: 12px; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .due { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .due.today { color: var(--nudge-amber); font-weight: 600; }
 .due.late { color: var(--nudge-red); }

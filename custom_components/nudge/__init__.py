@@ -16,6 +16,7 @@ from homeassistant.loader import async_get_integration
 from . import assist, panel
 from .const import DOMAIN
 from .engine import NudgeEngine
+from .place_options import MAX_DELAY
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,6 +24,15 @@ PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 SERVICE_SCHEMA = vol.Schema({vol.Required("uid"): cv.string})
 PLACE_SCHEMA = SERVICE_SCHEMA.extend({vol.Required("latitude"): cv.latitude, vol.Required("longitude"): cv.longitude})
+# zone = the zone's name ("Costco", "home"); empty = no place (a plain task again)
+MOVE_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional("zone"): vol.Any(None, cv.string)})
+PLACE_OPTIONS_SCHEMA = vol.Schema(
+    {
+        vol.Required("zone"): cv.string,
+        vol.Optional("delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_DELAY)),
+        vol.Optional("once_a_day"): cv.boolean,
+    }
+)
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -49,9 +59,32 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         await engine_with(uid).async_set_place(uid, call.data["latitude"], call.data["longitude"])
         _LOGGER.info("Place for reminder %s picked on the map", uid)
 
+    def engines() -> list[NudgeEngine]:
+        found = [e for k, e in hass.data.get(DOMAIN, {}).items() if not k.startswith("_")]
+        if not found:
+            raise ServiceValidationError("Nudge isn't set up")
+        return found
+
+    async def move_to_place(call: ServiceCall) -> None:
+        uid, zone = call.data["uid"], call.data.get("zone") or None
+        for engine in engines():
+            if uid in engine.reminders or await engine.async_task_summary(uid) is not None:
+                try:
+                    await engine.async_move_to_place(uid, zone)
+                except ValueError as err:
+                    raise ServiceValidationError(str(err)) from err
+                return
+        raise ServiceValidationError(f"No open task with id {uid} (already done?)")
+
+    async def set_place_options(call: ServiceCall) -> None:
+        for engine in engines():
+            await engine.async_set_place_options(call.data["zone"], call.data.get("delay_minutes"), call.data.get("once_a_day"))
+
     hass.services.async_register(DOMAIN, "done", done, SERVICE_SCHEMA)
     hass.services.async_register(DOMAIN, "snooze", snooze, SERVICE_SCHEMA)
     hass.services.async_register(DOMAIN, "set_place", set_place, PLACE_SCHEMA)
+    hass.services.async_register(DOMAIN, "move_to_place", move_to_place, MOVE_SCHEMA)
+    hass.services.async_register(DOMAIN, "set_place_options", set_place_options, PLACE_OPTIONS_SCHEMA)
     return True
 
 

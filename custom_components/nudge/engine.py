@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     ACTION_DONE,
     ACTION_LIST_DONE,
+    ACTION_LIST_LATER,
     ACTION_SNOOZE,
     ACTION_ZONE_HERE,
     ACTION_ZONE_USE,
@@ -42,7 +43,7 @@ from .const import (
     DEFAULT_ZONE_RADIUS,
     DEFAULT_ZONE_SEARCH_KM,
     DOMAIN,
-    GOOGLE_TASKS_APP,
+    LIST_LATER_MINUTES,
     MIN_REFRESH_SECONDS,
     PRIORITY,
     PANEL_URL,
@@ -52,6 +53,7 @@ from .const import (
 )
 from . import places
 from .claude import ClaudeFallback
+from .place_options import PlaceOptions
 from .problems import Problems
 from .parser import match_zones, parse, parse_list_item
 
@@ -92,6 +94,7 @@ class NudgeEngine:
         self.zone_search_km = float(opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))
         self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
         self._list_shown: dict[str, set[str]] = {}  # zone name -> list items in its notification
+        self.place_opts = PlaceOptions(hass, entry.entry_id)  # when each zone's list shows
         self._asking_where: dict[str, str] = {}
         self._making_zone: set[str] = set()  # places whose zone is being created right now  # place -> uid whose notification asks about it
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
@@ -112,9 +115,14 @@ class NudgeEngine:
     async def async_start(self) -> None:
         self.reminders = (await self._store.async_load()) or {}
         await self.claude.async_load()
+        await self.place_opts.async_load()
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
+        # A list still waiting to show (HA restarted during the visit) keeps waiting,
+        # unless the person has left that place meanwhile.
+        for zone in [z for z in self.place_opts.visits if z != (self._where or "").lower()]:
+            del self.place_opts.visits[zone]
         self._unsubs = [
             async_track_state_change_event(self.hass, [self.todo], self._on_todo_change),
             async_track_state_change_event(self.hass, [self.person], self._on_person_change),
@@ -141,6 +149,7 @@ class NudgeEngine:
         # Write now: a delayed save still pending would be lost on reload.
         await self._store.async_save(self.reminders)
         await self.claude.async_flush()
+        await self.place_opts.async_flush()
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
@@ -313,8 +322,7 @@ class NudgeEngine:
         for zone_name in list(self._list_shown):
             if zone_name != now_at:  # left the place: its list comes back on the next arrival
                 await self._clear_list(zone_name)
-        if now_at not in ("not_home",) and self._list_items(now_at):
-            await self._post_list(now_at)
+        await self._arrive_list(now_at)
         for uid, rem in self.reminders.items():
             if rem.get("kind") == "list" or rem["state"] != WAITING or not rem["zones"]:
                 continue
@@ -337,6 +345,8 @@ class NudgeEngine:
                     continue
                 rem["next_at"] = None  # _fire sets the next one; avoids double fires
                 self.hass.async_create_task(self._fire(uid))
+        if self._where and self._list_due(self._where, now):
+            self.hass.async_create_task(self._show_list_if_due(self._where, now))
         # The todo entity only changes state when its open count does, so also
         # re-read it now and then (catches edits and renames), and now and then
         # have Google fetched again (refresh_seconds option). The 2 s slack keeps a
@@ -366,6 +376,8 @@ class NudgeEngine:
             self.hass.async_create_task(self.async_done(action.removeprefix(ACTION_DONE)))
         elif action.startswith(ACTION_LIST_DONE):
             self.hass.async_create_task(self.async_list_done(action.removeprefix(ACTION_LIST_DONE)))
+        elif action.startswith(ACTION_LIST_LATER):
+            self.hass.async_create_task(self.async_list_later(action.removeprefix(ACTION_LIST_LATER)))
         elif action.startswith(ACTION_ZONE_USE):
             self.hass.async_create_task(self._zone_from_search(action.removeprefix(ACTION_ZONE_USE)))
         elif action.startswith(ACTION_ZONE_HERE):
@@ -399,6 +411,43 @@ class NudgeEngine:
             blocking=False,
         )
         return True
+
+    async def async_task_summary(self, uid: str) -> str | None:
+        """The title of an open task in the list (None if it isn't there)."""
+        resp = await self.hass.services.async_call(
+            "todo", "get_items", {"status": ["needs_action"]}, target={"entity_id": self.todo}, blocking=True, return_response=True
+        )
+        items = (resp or {}).get(self.todo, {}).get("items", [])
+        return next((i.get("summary", "") for i in items if i["uid"] == uid), None)
+
+    async def async_move_to_place(self, uid: str, zone_name: str | None) -> str:
+        """Give a task a zone by renaming it "<task> at <zone>" in the list, so it goes on
+        that zone's to-do list (Google Tasks stays the one place it lives). No zone: back
+        to a plain task. Returns the new title; ValueError if Nudge wouldn't read it so."""
+        rem = self.reminders.get(uid)
+        if rem is not None and rem.get("kind") != "list":
+            raise ValueError(f"“{rem['summary']}” is a reminder; change its place in the task itself")
+        text = rem["text"] if rem is not None else await self.async_task_summary(uid)
+        if text is None:
+            raise ValueError(f"No open task with id {uid}")
+        text = text.strip().rstrip(".!")
+        if not zone_name:
+            new = text
+        else:
+            zones = self._zones()
+            zone_id = next((z for z in zones if self._zone_state(z).lower() == zone_name.lower()), None)
+            if zone_id is None:
+                raise ValueError(f"There's no zone called {zone_name}")
+            new = f"{text} at {'home' if zone_id == 'zone.home' else zones[zone_id]}"
+            item = parse_list_item(new)
+            if item is None or zone_id not in match_zones(item.place, zones):
+                raise ValueError(f"Nudge wouldn't read “{new}” as a to-do at {zone_name}; rename the task first")
+        await self.hass.services.async_call(
+            "todo", "update_item", {"item": uid, "rename": new}, target={"entity_id": self.todo}, blocking=True
+        )
+        _LOGGER.info("Task %s renamed to %r (%s)", uid, new, f"to-do at {zone_name}" if zone_name else "no place")
+        await self.async_sync()
+        return new
 
     # -- notifications ---------------------------------------------------
 
@@ -435,8 +484,12 @@ class NudgeEngine:
 
     def _next_repeat(self, when: datetime, rem: dict[str, Any]) -> datetime:
         """Move a repeat that falls in quiet hours to their end (urgent ones are not moved)."""
+        return when if rem["priority"] == "urgent" else self._after_quiet(when)
+
+    def _after_quiet(self, when: datetime) -> datetime:
+        """when, or the end of quiet hours if it falls inside them."""
         start, end = self.quiet
-        if rem["priority"] == "urgent" or not start or not end or start == end:
+        if not start or not end or start == end:
             return when
         local = dt_util.as_local(when)
         t = local.time()
@@ -458,17 +511,73 @@ class NudgeEngine:
             if r.get("kind") == "list" and zone_name in {self._zone_state(z) for z in r["zones"]}
         }
 
+    # When a list shows: on arrival the visit gets a due time (now, or after the zone's delay,
+    # moved out of quiet hours); the tick shows it once due, if the person is still there,
+    # the list isn't empty and (for "once a day" zones) it hasn't shown yet today.
+
+    async def _arrive_list(self, zone_name: str) -> None:
+        self.place_opts.visits.clear()  # one place at a time: leaving drops a list not shown yet
+        if zone_name == "not_home":
+            self.place_opts.save()
+            return
+        delay = self.place_opts.get(zone_name)["delay"]
+        now = dt_util.utcnow()
+        due = self._after_quiet(now + timedelta(minutes=delay)) if delay else now
+        self.place_opts.visits[zone_name.lower()] = {"due": due.isoformat(), "later": False}
+        self.place_opts.save()
+        _LOGGER.debug("At %s: its to-do list is due %s", zone_name, due)
+        await self._show_list_if_due(zone_name, now)
+
+    def _list_due(self, zone_name: str, now: datetime) -> bool:
+        visit = self.place_opts.visits.get(zone_name.lower())
+        return bool(visit and visit["due"] and dt_util.parse_datetime(visit["due"]) <= now)
+
+    async def _show_list_if_due(self, zone_name: str, now: datetime | None = None) -> None:
+        if not self._list_due(zone_name, now or dt_util.utcnow()):
+            return
+        visit = self.place_opts.visits[zone_name.lower()]
+        visit["due"] = None  # shown (or skipped) once per visit
+        self.place_opts.save()
+        if not self._list_items(zone_name):
+            return
+        today = dt_util.now().date()
+        if self.place_opts.get(zone_name)["daily"] and not visit["later"] and self.place_opts.shown_today(zone_name, today):
+            _LOGGER.debug("%s's to-do list already showed today", zone_name)
+            return
+        await self._post_list(zone_name)
+        self.place_opts.mark_shown(zone_name, today)
+
+    async def async_list_later(self, zone_name: str) -> None:
+        """Later: take the list off the phone, and show it again in an hour if still there."""
+        await self._clear_list(zone_name)
+        if (self._where or "").lower() != zone_name.lower():
+            return
+        due = self._after_quiet(dt_util.utcnow() + timedelta(minutes=LIST_LATER_MINUTES))
+        self.place_opts.visits = {zone_name.lower(): {"due": due.isoformat(), "later": True}}
+        self.place_opts.save()
+
+    def place_options(self) -> dict[str, dict[str, Any]]:
+        """Every zone's list timing, by the name the person's state shows there."""
+        names = {self._zone_state(z) for z in self._zones()}
+        return {name: self.place_opts.get(name) for name in sorted(names) if name}
+
+    async def async_set_place_options(self, zone_name: str, delay: int | None, daily: bool | None) -> dict[str, Any]:
+        current = self.place_opts.set(zone_name, delay, daily)
+        _LOGGER.info("To-do list timing for %s: after %s min, once a day: %s", zone_name, current["delay"], current["daily"])
+        self._save()  # the screen shows the new timing
+        return current
+
     async def _post_list(self, zone_name: str, silent: bool = False) -> None:
-        """One notification per arrival with everything still on that place's list."""
+        """One notification per visit with everything still on that place's list."""
         items = self._list_items(zone_name)
         if not items:
             return
         self._list_shown[zone_name] = set(items)
-        place = "home" if zone_name == "home" else zone_name
+        place = "Home" if zone_name == "home" else zone_name
         texts = [r["text"] for r in items.values()]
         await self._notify(
             {
-                "title": f"🛒 At {place}: {len(texts)} on your list",
+                "title": f"📋 At {place}: {len(texts)} to-do{'s' if len(texts) > 1 else ''}",
                 "message": "\n".join(f"• {t}" for t in texts),
                 "data": {
                     "tag": f"nudge-list-{zone_name}",
@@ -477,7 +586,8 @@ class NudgeEngine:
                     "notification_icon": "mdi:format-list-checks",
                     "actions": [
                         {"action": f"{ACTION_LIST_DONE}{zone_name}", "title": "✅ All done"},
-                        {"action": "URI", "title": "📋 Open list", "uri": GOOGLE_TASKS_APP},
+                        {"action": f"{ACTION_LIST_LATER}{zone_name}", "title": f"⏰ {LIST_LATER_MINUTES // 60} h"},
+                        {"action": "URI", "title": "📋 Open", "uri": f"/{PANEL_URL}"},
                     ],
                 },
             }

@@ -113,6 +113,38 @@
           "description": "Where the place is."
         }
       }
+    },
+    "move_to_place": {
+      "name": "Move to a zone",
+      "description": "Puts a task on a zone's to-do list by renaming it \"<task> at <zone>\" in the task list. Without a zone it becomes a plain task again.",
+      "fields": {
+        "uid": {
+          "name": "Task id",
+          "description": "The task's uid in the task list."
+        },
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's name (\"home\", \"Costco\"). Leave empty for no place."
+        }
+      }
+    },
+    "set_place_options": {
+      "name": "Zone to-do timing",
+      "description": "When a zone's to-do list shows on the phone: after this many minutes there (0 = on arrival), and whether at most once a day.",
+      "fields": {
+        "zone": {
+          "name": "Zone",
+          "description": "The zone's name (\"home\", \"Costco\")."
+        },
+        "delay_minutes": {
+          "name": "Minutes there first",
+          "description": "0 = right on arrival."
+        },
+        "once_a_day": {
+          "name": "Once a day",
+          "description": "Show it at most once a day."
+        }
+      }
     }
   }
 }

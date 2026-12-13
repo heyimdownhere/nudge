@@ -30,3 +30,30 @@ set_place:
           min: -180
           max: 180
           step: any
+move_to_place:
+  fields:
+    uid:
+      required: true
+      selector:
+        text:
+    zone:
+      required: false
+      selector:
+        text:
+set_place_options:
+  fields:
+    zone:
+      required: true
+      selector:
+        text:
+    delay_minutes:
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 720
+          unit_of_measurement: min
+    once_a_day:
+      required: false
+      selector:
+        boolean:

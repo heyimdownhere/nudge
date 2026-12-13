@@ -67,10 +67,10 @@
     r("5", "Water the plants", "home", "arrive", "waiting"),
     r("6", "Bring the laptop charger", "work", "leave", "waiting"),
     r("7", "Book a spin class", "gym", "arrive", "waiting", "low"),
-    r("8", "Batteries", "costco", "arrive", "on list"),
-    r("9", "Paper towels", "costco", "arrive", "on list"),
-    r("10", "Coffee beans", "costco", "arrive", "on list"),
-    r("11", "Light bulbs", "hardware store", "arrive", "on list"),
+    r("8", "Batteries", "costco", "arrive", "on list", "normal", { zone: "Costco" }),
+    r("9", "Paper towels", "costco", "arrive", "on list", "normal", { zone: "Costco" }),
+    r("10", "Coffee beans", "costco", "arrive", "on list", "normal", { zone: "Costco" }),
+    r("11", "Light bulbs", "hardware store", "arrive", "on list", "normal", { zone: "Hardware Store" }),
   ];
   // Made-up plain to-dos (no place): what todo/item/list returns for the task list.
   const day = (d) => { const t = new Date(Date.now() + d * 86400000); return t.toISOString().slice(0, 10); };
@@ -78,6 +78,7 @@
     { uid: "t1", summary: "Renew the car registration", status: "needs_action", due: day(-2) },
     { uid: "t2", summary: "Pay the water bill", status: "needs_action", due: day(0) },
     { uid: "t3", summary: "Send Mom the photos", status: "needs_action", due: day(1) },
+    { uid: "t5", summary: "Pay the water bill", status: "needs_action", due: day(-1) },
     { uid: "t4", summary: "Fix the squeaky door", status: "needs_action" },
   ];
   const now = new Date().toISOString();
@@ -85,7 +86,8 @@
     states: { "todo.my_tasks": { entity_id: "todo.my_tasks", last_updated: now, state: "15", attributes: {} },
       "sensor.nudge_alex_reminders": { entity_id: "sensor.nudge_alex_reminders", last_updated: now,
       state: String(reminders.length),
-      attributes: { reminders, todo_entity: "todo.my_tasks", snooze_minutes: 15, zone_radius_m: 150 } } },
+      attributes: { reminders, todo_entity: "todo.my_tasks", snooze_minutes: 15, zone_radius_m: 150,
+        place_options: { home: { delay: 20, daily: true }, Costco: { delay: 0, daily: false }, "Hardware Store": { delay: 10, daily: false } } } } },
     entities: { "sensor.nudge_alex_reminders": { platform: "nudge" } },
     config: { latitude: 0, longitude: 0 },
     callService: async () => {},
