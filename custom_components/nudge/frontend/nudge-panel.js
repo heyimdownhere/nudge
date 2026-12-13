@@ -36,6 +36,8 @@ class NudgePanel extends HTMLElement {
     this._todoOpen = false; // "Show all" pressed on the To-do section
     // Two tabs: "reminders" (nag until done) and "todo" (place lists + plain to-dos).
     this._tab = localStorage.getItem("nudge-tab") === "todo" ? "todo" : "reminders";
+    // To-do tab order: "due" (date groups), "place" (by zone), "category"
+    this._sort = ["place", "category"].includes(localStorage.getItem("nudge-sort")) ? localStorage.getItem("nudge-sort") : "due";
   }
 
   set narrow(v) {
@@ -59,12 +61,12 @@ class NudgePanel extends HTMLElement {
       this._lastSig = sig;
       this._render();
     }
-    // The task list's state is its open count: re-read the items when it (or the list) changes.
-    const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
-    const tsig = todo && `${todo}@${hass.states[todo]?.last_updated}`;
+    // A list's state is its open count: re-read the items when one of the lists changes.
+    const lists = this._lists();
+    const tsig = lists.map((l) => `${l}@${hass.states[l]?.last_updated}`).join("|");
     if (tsig !== this._todoSig) {
       this._todoSig = tsig;
-      this._loadTodos(todo);
+      this._loadTodos();
     }
     if (!this._pickChecked) {
       this._pickChecked = true; // first data in: a pick link from the notification can be served now
@@ -85,13 +87,20 @@ class NudgePanel extends HTMLElement {
     return ids.map((id) => hass.states[id]);
   }
 
+  // Every to-do list Nudge reads (main list first).
+  _lists() {
+    const sensors = this._sensors();
+    const lists = sensors.flatMap((s) => s.attributes.todo_lists || [s.attributes.todo_entity]).filter(Boolean);
+    return [...new Set(lists)];
+  }
+
   _data() {
     const sensors = this._sensors();
     const items = [];
     for (const s of sensors) {
       for (const r of s.attributes.reminders || []) {
         if (r.uid && this._gone.has(r.uid)) continue;
-        items.push({ ...r, todo: s.attributes.todo_entity, snooze: s.attributes.snooze_minutes || 15 });
+        items.push({ ...r, todo: r.list || s.attributes.todo_entity, snooze: s.attributes.snooze_minutes || 15 });
       }
     }
     const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
@@ -100,13 +109,16 @@ class NudgePanel extends HTMLElement {
     const plain = mergeCopies(
       this._todos
         .filter((t) => !tracked.has(t.uid) && !this._gone.has(t.uid))
-        .map((t) => ({ uid: t.uid, text: t.summary, due: t.due || null, todo, plain: true }))
+        .map((t) => ({ uid: t.uid, text: t.summary, due: t.due || null, todo: t.list, plain: true }))
     ).sort(byDue);
+    const cats = sensors.map((s) => s.attributes.categories).find(Boolean) || { names: [], items: {} };
     return {
       found: sensors.length > 0,
       todo,
       plain,
       placeOptions: sensors.map((s) => s.attributes.place_options).find(Boolean) || {},
+      categories: cats.names,
+      categoryOf: (uid) => cats.items[uid] || null,
       reminding: items.filter((i) => i.status === "reminding"),
       noZone: items.filter((i) => i.status === "no zone"),
       waiting: items.filter((i) => i.status === "waiting"),
@@ -114,22 +126,28 @@ class NudgePanel extends HTMLElement {
     };
   }
 
-  async _loadTodos(entity) {
-    if (!entity || !this._hass.callWS) {
+  // Open items of every list, each tagged with its list (ticking off goes back there).
+  async _loadTodos() {
+    const lists = this._lists();
+    if (!lists.length || !this._hass.callWS) {
       this._todos = [];
       return;
     }
     const seq = (this._todoSeq = (this._todoSeq || 0) + 1);
-    try {
-      const res = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
-      if (seq !== this._todoSeq) return; // a newer read is on its way
-      this._todos = (res.items || []).filter((t) => t.status === "needs_action");
-      this._todoError = null;
-    } catch (err) {
-      if (seq !== this._todoSeq) return;
-      this._todoError = err.message || String(err);
-      console.warn("Nudge: couldn't read the to-do list", entity, err);
+    const todos = [];
+    const failed = [];
+    for (const list of lists) {
+      try {
+        const res = await this._hass.callWS({ type: "todo/item/list", entity_id: list });
+        todos.push(...(res.items || []).filter((t) => t.status === "needs_action").map((t) => ({ ...t, list })));
+      } catch (err) {
+        failed.push(`${this._hass.states[list]?.attributes.friendly_name || list}: ${err.message || err}`);
+        console.warn("Nudge: couldn't read the to-do list", list, err);
+      }
     }
+    if (seq !== this._todoSeq) return; // a newer read is on its way
+    this._todos = todos;
+    this._todoError = failed.length ? failed.join("; ") : null;
     this._render();
   }
 
@@ -417,7 +435,7 @@ class NudgePanel extends HTMLElement {
               try {
                 await this._setStatus(item, "needs_action");
                 for (const u of item.uids || [item.uid]) this._gone.delete(u);
-                if (item.plain) this._loadTodos(item.todo);
+                if (item.plain) this._loadTodos();
                 this._render();
               } catch (err) {
                 this._toast(`Couldn't undo: ${err.message || err}`);
@@ -505,6 +523,12 @@ class NudgePanel extends HTMLElement {
       const timing = e.target.closest("[data-timing]");
       if (timing) return void this._openTiming(timing.dataset.timing);
       if (e.target.closest("[data-clear-old]")) return void this._openClearOld();
+      const sort = e.target.closest("[data-sort]");
+      if (sort) {
+        this._sort = sort.dataset.sort;
+        localStorage.setItem("nudge-sort", this._sort);
+        return void this._render();
+      }
       const btn = e.target.closest("[data-uid]");
       if (btn) this._act(btn.dataset.uid, btn.dataset.act);
     });
@@ -514,6 +538,7 @@ class NudgePanel extends HTMLElement {
     if (!this._built || !this._hass) return;
     if (this._swipe) return void (this._renderAfterSwipe = true); // don't yank the row from under a finger
     const d = this._data();
+    this._view = d; // what the rows read while drawing
     const root = this.shadowRoot;
     root.querySelector(".add").hidden = !d.todo;
     this._hintEl.hidden = !d.todo;
@@ -575,11 +600,18 @@ class NudgePanel extends HTMLElement {
       html += `<h2>Waiting</h2>`;
       html += groupBy(d.waiting).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "waiting")}</div>`).join("");
     }
-    if (show("lists") && d.lists.length) {
-      html += `<h2>Place to-dos</h2>`;
-      html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
+    if (onTodo) html += sortBar(this._sort);
+    if (onTodo && this._sort === "category") {
+      html += this._categoryBlocks([...(show("lists") ? d.lists : []), ...(show("todo") ? d.plain : [])], d);
+    } else {
+      if (show("lists") && d.lists.length) {
+        html += `<h2>Place to-dos</h2>`;
+        html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
+      }
+      if (show("todo") && d.plain.length) {
+        html += this._sort === "place" ? this._noPlaceBlock(d.plain) : this._todoBlock(d.plain);
+      }
     }
-    if (show("todo") && d.plain.length) html += this._todoBlock(d.plain);
     if (show("todo") && this._todoError) html += `<div class="hint bad">Couldn't read the to-do list: ${esc(this._todoError)}</div>`;
     content.innerHTML = html;
   }
@@ -651,17 +683,7 @@ class NudgePanel extends HTMLElement {
     groups.late.reverse();
     const open = this._todoOpen || this._filter === "todo";
     const old = oldTodos(items);
-    const row = (t) => {
-      const busy = this._busy.has(t.uid);
-      const due = dueLabel(t.due);
-      const copies = t.uids.length > 1 ? `<span class="copies" title="In your list ${t.uids.length} times">×${t.uids.length}</span>` : "";
-      return swipeable(t.uid, `
-        <div class="row swipe-front ${busy ? "busy" : ""}">
-          <button class="tick" title="Done" aria-label="Mark ${esc(t.text)} done" data-uid="${esc(t.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
-          <div class="row-text editable" data-edit="${esc(t.uid)}" title="Due date, zone">${esc(t.text)}${copies}</div>
-          ${due && dueGroup(t.due) !== "today" ? `<span class="due ${due.kind}">${esc(due.text)}</span>` : ""}
-        </div>`);
-    };
+    const row = (t) => this._todoRow(t, { hideToday: true });
     let html = "";
     for (const [key, label] of [["late", "Overdue"], ["today", "Today"], ["soon", "Upcoming"], ["none", "No date"]]) {
       const list = groups[key];
@@ -676,6 +698,45 @@ class NudgePanel extends HTMLElement {
       }
     }
     return `<h2>To-do</h2><div class="card todo">${html}</div>`;
+  }
+
+  // One to-do row: tick, text (×copies, category, place), due date. Tap the text for the sheet.
+  _todoRow(t, { hideToday = false, showPlace = false, showCategory = true } = {}) {
+    const busy = this._busy.has(t.uid);
+    const due = dueLabel(t.due);
+    const uids = t.uids || [t.uid];
+    const copies = uids.length > 1 ? `<span class="copies" title="In your list ${uids.length} times">×${uids.length}</span>` : "";
+    const cat = showCategory && this._view.categoryOf(t.uid);
+    const place = showPlace && !t.plain ? `<span class="tag place"><ha-icon icon="${t.place === "home" ? ICON_HOME : ICON_PLACE}"></ha-icon>${esc(title(t.place))}</span>` : "";
+    return swipeable(t.uid, `
+      <div class="row swipe-front ${busy ? "busy" : ""}">
+        <button class="tick" title="Done" aria-label="Mark ${esc(t.text)} done" data-uid="${esc(t.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
+        <div class="row-text editable" data-edit="${esc(t.uid)}" title="Due date, zone, category">${esc(t.text)}${copies}${place}${cat ? `<span class="tag">${esc(cat)}</span>` : ""}</div>
+        ${due && !(hideToday && dueGroup(t.due) === "today") ? `<span class="due ${due.kind}">${esc(due.text)}</span>` : ""}
+      </div>`);
+  }
+
+  // Sort by place: the zones' lists stay as they are; the rest is "No place", by due date.
+  _noPlaceBlock(items) {
+    return `<h2>No place</h2><div class="card todo">${items.map((t) => this._todoRow(t)).join("")}</div>`;
+  }
+
+  // Sort by category: one card per category (in the order offered), uncategorised last.
+  _categoryBlocks(items, d) {
+    const groups = new Map(d.categories.map((c) => [c, []]));
+    const none = [];
+    for (const t of [...items].sort(byDue)) {
+      const c = d.categoryOf(t.uid);
+      if (c && groups.has(c)) groups.get(c).push(t);
+      else none.push(t);
+    }
+    let html = "";
+    for (const [c, list] of [...groups, [null, none]]) {
+      if (!list.length) continue;
+      html += `<h2>${c ? esc(c) : "No category"}<span class="count">${list.length}</span></h2>`;
+      html += `<div class="card todo">${list.map((t) => this._todoRow(t, { showPlace: true, showCategory: false })).join("")}</div>`;
+    }
+    return html || empty("mdi:check-circle-outline", "Nothing to do", "Add one above.");
   }
 
   // -- sheets: a to-do's date and zone, a zone's timing, clearing old to-dos ----------
@@ -716,12 +777,14 @@ class NudgePanel extends HTMLElement {
     } catch (err) {
       this._toast(`Couldn't do that: ${err.message || err}`);
     }
-    this._loadTodos(this._data().todo);
+    this._loadTodos();
   }
 
   _openTodo(uid) {
     const item = this._item(uid);
     if (!item) return;
+    const d = this._data();
+    const cat = d.categoryOf(item.uid);
     const zones = this._zoneNames();
     const here = item.plain ? null : item.zone;
     const due = item.plain ? dueLabel(item.due) : null;
@@ -738,9 +801,14 @@ class NudgePanel extends HTMLElement {
       <div class="sec">${item.plain ? "Put it on a zone's list" : "Move to another zone"}</div>
       <div class="sec-note">${item.plain
         ? "It then shows on your phone when you're there (renamed “… at Home” in your task list)."
+        : item.on_zone_list ? `It's on the ${esc(title(item.place))} list, so it belongs there; another zone renames it “… at Costco”.`
         : "Or take it off, back to a plain to-do."}${extra.length ? " The extra copies are ticked off." : ""}</div>
       <div class="opts">${zones.map((z) => `<button class="opt ${z === here ? "on" : ""}" data-zone="${esc(z)}" ${z === here ? "disabled" : ""}><ha-icon icon="${z === "home" ? ICON_HOME : ICON_PLACE}"></ha-icon>${esc(title(z))}</button>`).join("")}
-        ${item.plain ? "" : `<button class="opt ghosted" data-zone="">No place</button>`}</div>
+        ${item.plain || item.on_zone_list ? "" : `<button class="opt ghosted" data-zone="">No place</button>`}</div>
+      <div class="sec">Category</div>
+      <div class="opts">${d.categories.map((c) => `<button class="opt ${c === cat ? "on" : ""}" data-cat="${esc(c)}" ${c === cat ? "disabled" : ""}>${esc(c)}</button>`).join("")}
+        <form class="opt newcat"><input type="text" maxlength="30" placeholder="New…" aria-label="New category" enterkeyhint="done"></form>
+        ${cat ? `<button class="opt ghosted" data-cat="">None</button>` : ""}</div>
       ${extra.length ? `
         <div class="sec">In your list ${item.uids.length} times</div>
         <div class="opts"><button class="opt" data-merge><ha-icon icon="mdi:merge"></ha-icon>Merge into one</button></div>` : ""}`;
@@ -770,6 +838,15 @@ class NudgePanel extends HTMLElement {
       })
     );
     sheet.querySelector("[data-merge]")?.addEventListener("click", () => this._change(close, dropExtra, "Merged into one"));
+    const setCat = (category) =>
+      this._change(close, () => this._hass.callService("nudge", "set_category", { uid: item.uid, category }),
+        category ? `Category: ${category}` : "Category removed");
+    sheet.querySelectorAll("[data-cat]").forEach((b) => b.addEventListener("click", () => setCat(b.dataset.cat)));
+    sheet.querySelector(".newcat").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const name = e.target.querySelector("input").value.trim();
+      if (name) setCat(name);
+    });
   }
 
   _openTiming(zone) {
@@ -835,7 +912,7 @@ class NudgePanel extends HTMLElement {
                 await this._setStatus(t, "needs_action");
                 for (const u of t.uids) this._gone.delete(u);
               }
-              this._loadTodos(this._data().todo);
+              this._loadTodos();
             },
           },
         },
@@ -855,7 +932,7 @@ class NudgePanel extends HTMLElement {
         return swipeable(r.uid, `
           <div class="row swipe-front ${busy ? "busy" : ""}">
             <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
-            <div class="row-text ${kind === "list" ? "editable" : ""}" ${kind === "list" ? `data-edit="${esc(r.uid)}" title="Move to another zone"` : ""}>${prio(r.priority)}${esc(r.text)}</div>
+            <div class="row-text ${kind === "list" ? "editable" : ""}" ${kind === "list" ? `data-edit="${esc(r.uid)}" title="Zone, category"` : ""}>${prio(r.priority)}${esc(r.text)}${kind === "list" && this._view.categoryOf(r.uid) ? `<span class="tag">${esc(this._view.categoryOf(r.uid))}</span>` : ""}</div>
             ${trigger}
           </div>`);
       })
@@ -925,7 +1002,7 @@ function oldTodos(items) {
 function mergeCopies(items) {
   const byText = new Map();
   for (const t of items) {
-    const k = t.text.toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ").trim();
+    const k = `${t.todo}|${t.text.toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ").trim()}`;
     const seen = byText.get(k);
     if (!seen) byText.set(k, { ...t, uids: [t.uid] });
     else {
@@ -934,6 +1011,12 @@ function mergeCopies(items) {
     }
   }
   return [...byText.values()];
+}
+
+function sortBar(current) {
+  const opt = (key, label, icon) =>
+    `<button class="${key === current ? "on" : ""}" data-sort="${key}" aria-pressed="${key === current}"><ha-icon icon="${icon}"></ha-icon>${label}</button>`;
+  return `<div class="sortbar"><span>Sort by</span>${opt("due", "Due date", "mdi:calendar")}${opt("place", "Place", "mdi:map-marker-outline")}${opt("category", "Category", "mdi:tag-outline")}</div>`;
 }
 
 function timingLabel(o) {
@@ -1202,6 +1285,23 @@ h2 {
 .sub.late { color: var(--nudge-red); }
 .sub.today { color: var(--nudge-amber); }
 .editable { cursor: pointer; }
+.tag {
+  display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; font-size: 12px; color: #9cc8ff;
+  background: rgba(80,160,255,.13); border-radius: 999px; padding: 1px 8px; vertical-align: 1px; white-space: nowrap;
+}
+.tag.place { color: var(--nudge-green); background: rgba(47,211,107,.12); }
+.tag ha-icon { --mdc-icon-size: 13px; }
+.sortbar { display: flex; align-items: center; gap: 6px; margin: 18px 0 -10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.sortbar span { margin-right: 2px; }
+.sortbar button {
+  display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 6px 11px; cursor: pointer;
+  border: 1px solid var(--line); background: none; color: var(--muted); font: inherit; font-size: 13px;
+}
+.sortbar button ha-icon { --mdc-icon-size: 15px; }
+.sortbar button.on { border-color: var(--nudge-green); color: var(--text); background: rgba(47,211,107,.12); }
+h2 .count { margin-left: 2px; letter-spacing: 0; }
+.opt.newcat { padding: 0 6px 0 12px; }
+.opt.newcat input { width: 90px; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 14px; padding: 8px 0; }
 .copies { margin-left: 8px; font-size: 12px; color: var(--muted); background: rgba(127,127,127,.14); border-radius: 999px; padding: 1px 7px; vertical-align: 1px; }
 .more.quiet { color: var(--muted); font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 6px; }
 .more.quiet ha-icon { --mdc-icon-size: 17px; }

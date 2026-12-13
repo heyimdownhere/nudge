@@ -42,7 +42,7 @@ On your phone, Nudge notifications have buttons, so you never need to open anyth
 
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.7, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback, auto zones and the Nudge screen are in daily use; the engine is covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
+> **Status: 0.8, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback, auto zones and the Nudge screen are in daily use; the engine is covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
 
 ## What you can say
 | You say | Nudge does |
@@ -75,6 +75,7 @@ Settings → Devices & services → Nudge → **Configure**:
 - How often Google Tasks is fetched (default and minimum 30 seconds).
 - How long the ⏰ snooze button waits.
 - Quiet hours (default 10 PM–7 AM): repeats that come due then wait until the morning; urgent reminders still ring, and arriving somewhere always reminds you. Same start and end turns them off.
+- **Also read these lists**: more to-do lists besides your main one (see Place to-do lists). Not set: every list named after a zone.
 - If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
@@ -91,7 +92,8 @@ A task like **"Batteries at Costco"** or **"Fix the squeaky door at home"** (no 
 - **⏰ 1 h** takes it away and shows it again in an hour if you're still there. **📋 Open** opens the Nudge screen's To-do tab, to tick items off one by one.
 - Tick items off anywhere and they drop off, even while the notification is up. **✅ All done** ticks off the whole list.
 - A plain task gets a zone from the Nudge screen too (tap it, pick the zone): Nudge renames it "… at Home" in Google Tasks, so the task list stays the one place everything lives.
-- Reminders ("…**when I get to** Costco") still nag until Done; both show when you arrive.
+- **A list named after a zone is that zone's to-do list.** Nudge also reads your other Home Assistant to-do lists whose name matches a zone (Home, Work, Apartment, ...): everything on the "Home" list is a Home to-do, no "at home" needed, and it counts for exactly that zone. Pick other lists in Settings. Ticking off, Undo and renames happen in the list the item lives in; quick add and voice still go to your main list.
+- Reminders ("…**when I get to** Costco") still nag until Done; both show when you arrive. A "when I…" task on a zone's list is still a reminder.
 - Times aren't places: "Call mom at 6", "Dinner at noon" or "Look at the car" stay plain tasks.
 - A place with no zone gets the same "📍 Where is …?" question as reminders.
 
@@ -150,10 +152,11 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 - **Needs a place**: reminders for places without a zone, with **Pick on map** (the OpenStreetMap guess is pre-pinned when there is one; the zone size from Nudge's settings is drawn around the pin).
 - **Waiting**, grouped by place (Home first), showing arrive or leave. Tap a circle to tick one off.
 
-**To-do tab**
+**To-do tab** (**Sort by**: Due date, Place or Category; remembered on each device)
 
 - **Place to-dos**: each zone's list (Home, Costco, ...), with a ⏱ button for when it shows on your phone. Tap an item to move it to another zone, or back to a plain to-do.
-- **To-do**: everything else in your task list (tasks without a place), in **Overdue** (most recent first; 5 shown, then **Show all**), **Today**, **Upcoming** and **No date**. The same task added twice is one row (×2); ticking it off completes every copy. Tap a to-do to change its due date, put it on a zone's list, or merge its copies. **Clear … overdue more than 60 days** ticks off the stale ones after showing you the list, with Undo.
+- **To-do**: everything else in your task list (tasks without a place), in **Overdue** (most recent first; 5 shown, then **Show all**), **Today**, **Upcoming** and **No date**. The same task added twice is one row (×2); ticking it off completes every copy. Tap a to-do to change its due date, put it on a zone's list, give it a **category** (Errands, Chores, Calls, Shopping, Work, or type a new one), or merge its copies. Categories show as a tag on the row; Nudge keeps them in Home Assistant (Google Tasks has no field for them), and a renamed task keeps its category.
+- **Sort by Place** puts the to-dos without a place in one "No place" card under the zones' lists; **Sort by Category** gives one card per category (place to-dos show their zone), uncategorised last. **Clear … overdue more than 60 days** ticks off the stale ones after showing you the list, with Undo.
 
 **Both tabs**
 
@@ -161,7 +164,7 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 - **The two counts at the top of each tab** (Reminding now and Waiting; Place lists and To-do) are filters: tap one to show only that group, tap it again for everything.
 - **Quick add**: type it as you would say it ("Buy milk when I get home", "Batteries at Costco"); it goes into your task list, and Nudge reads it from there like any other task.
 
-It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below; `nudge.move_to_place` (a task's uid and a zone name, empty for none) and `nudge.set_place_options` (zone, `delay_minutes`, `once_a_day`). The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.
+It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below; `nudge.move_to_place` (a task's uid and a zone name, empty for none), `nudge.set_category` (uid and a category, empty for none) and `nudge.set_place_options` (zone, `delay_minutes`, `once_a_day`). The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.
 
 ## Dashboard
 Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:

@@ -49,6 +49,11 @@ class FakeWorld:
         self.google: list[dict[str, Any]] | None = None
         self.refreshes = 0
         self.added: list[str] = []  # todo.add_item calls (voice)
+        # Other to-do lists (local HA lists): entity_id -> items. Add a state for each too.
+        self.lists: dict[str, list[dict[str, Any]]] = {}
+
+    def items_of(self, entity_id: str) -> list[dict[str, Any]]:
+        return self.items if entity_id == "todo.my_tasks" else self.lists.setdefault(entity_id, [])
 
     @property
     def shown(self) -> list[dict[str, Any]]:
@@ -65,15 +70,21 @@ async def world(hass: HomeAssistant) -> FakeWorld:
     w = FakeWorld()
     await async_setup_component(hass, "todo", {})
 
+    def target(call: ServiceCall) -> str:
+        ids = call.data.get("entity_id", ["todo.my_tasks"])
+        return ids[0] if isinstance(ids, list) else ids
+
     async def get_items(call: ServiceCall):
-        return {"todo.my_tasks": {"items": [dict(i, status="needs_action") for i in w.items]}}
+        e = target(call)
+        return {e: {"items": [dict(i, status="needs_action") for i in w.items_of(e)]}}
 
     async def update_item(call: ServiceCall):
         w.updated.append(dict(call.data))
+        items = w.items_of(target(call))
         if call.data.get("status") == "completed":
-            w.items = [i for i in w.items if i["uid"] != call.data["item"]]
+            items[:] = [i for i in items if i["uid"] != call.data["item"]]
         if "rename" in call.data:
-            for i in w.items:
+            for i in items:
                 if i["uid"] == call.data["item"]:
                     i["summary"] = call.data["rename"]
 

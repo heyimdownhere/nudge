@@ -57,3 +57,13 @@ set_place_options:
       required: false
       selector:
         boolean:
+set_category:
+  fields:
+    uid:
+      required: true
+      selector:
+        text:
+    category:
+      required: false
+      selector:
+        text:

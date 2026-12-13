@@ -26,6 +26,7 @@ from .const import (
     CONF_AUTO_ZONES,
     CONF_CLAUDE_CAP,
     CONF_CLAUDE_KEY,
+    CONF_EXTRA_LISTS,
     CONF_NOTIFY,
     CONF_PERSON,
     CONF_REFRESH_SECONDS,
@@ -52,10 +53,11 @@ from .const import (
     conf_repeat,
 )
 from . import places
+from .categories import Categories
 from .claude import ClaudeFallback
 from .place_options import PlaceOptions
 from .problems import Problems
-from .parser import match_zones, parse, parse_list_item
+from .parser import ListItem, match_zones, parse, parse_list_item
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,10 +77,14 @@ def _place_name(place: str) -> str:
 class NudgeEngine:
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.hass = hass
-        self.todo: str = entry.data[CONF_TODO]
+        self.todo: str = entry.data[CONF_TODO]  # the main list: quick add and voice go here
         self.person: str = entry.data[CONF_PERSON]
         self.notify: str = entry.data[CONF_NOTIFY]
         opts = entry.options
+        # Extra lists read too; not set = every list named after a zone (see async_start).
+        self._extra_option: list[str] | None = opts.get(CONF_EXTRA_LISTS)
+        self.lists: list[str] = [self.todo]
+        self._lists_unsub = None  # state listener on self.lists
         # Minutes between repeats per priority; 0 = remind once. Low never repeats.
         self.repeat: dict[str, int] = {
             p: (0 if p == "low" else int(opts.get(conf_repeat(p), cfg["repeat"]))) for p, cfg in PRIORITY.items()
@@ -95,6 +101,7 @@ class NudgeEngine:
         self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
         self._list_shown: dict[str, set[str]] = {}  # zone name -> list items in its notification
         self.place_opts = PlaceOptions(hass, entry.entry_id)  # when each zone's list shows
+        self.categories = Categories(hass, entry.entry_id)  # "Errands", "Chores", ... per task
         self._asking_where: dict[str, str] = {}
         self._making_zone: set[str] = set()  # places whose zone is being created right now  # place -> uid whose notification asks about it
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
@@ -116,6 +123,7 @@ class NudgeEngine:
         self.reminders = (await self._store.async_load()) or {}
         await self.claude.async_load()
         await self.place_opts.async_load()
+        await self.categories.async_load()
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
@@ -124,7 +132,6 @@ class NudgeEngine:
         for zone in [z for z in self.place_opts.visits if z != (self._where or "").lower()]:
             del self.place_opts.visits[zone]
         self._unsubs = [
-            async_track_state_change_event(self.hass, [self.todo], self._on_todo_change),
             async_track_state_change_event(self.hass, [self.person], self._on_person_change),
             async_track_time_interval(self.hass, self._on_tick, TICK),
             self.hass.bus.async_listen("mobile_app_notification_action", self._on_action),
@@ -146,10 +153,14 @@ class NudgeEngine:
         for unsub in self._unsubs:
             unsub()
         self._unsubs = []
+        if self._lists_unsub:
+            self._lists_unsub()
+            self._lists_unsub = None
         # Write now: a delayed save still pending would be lost on reload.
         await self._store.async_save(self.reminders)
         await self.claude.async_flush()
         await self.place_opts.async_flush()
+        await self.categories.async_flush()
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
@@ -164,35 +175,79 @@ class NudgeEngine:
 
     # -- task list -------------------------------------------------------
 
-    async def async_sync(self) -> None:
-        """Pick up new location tasks; follow renames; drop ones completed elsewhere."""
-        self._last_sync = dt_util.utcnow()
+    def _update_lists(self) -> None:
+        """The lists to read: the main one plus the extra ones (option), or every list named
+        after a zone. Checked on each sync: lists and zones can appear after Nudge starts."""
+        extra = self._extra_option if self._extra_option is not None else self.zone_lists()
+        lists = [self.todo, *[e for e in extra if e != self.todo]]
+        if lists == self.lists and self._lists_unsub:
+            return
+        self.lists = lists
+        _LOGGER.info("Reading task lists: %s", ", ".join(lists))
+        if self._lists_unsub:
+            self._lists_unsub()
+        self._lists_unsub = async_track_state_change_event(self.hass, lists, self._on_todo_change)
+
+    def zone_lists(self) -> list[str]:
+        """Every to-do list named after a zone (the default extra lists)."""
+        return sorted(s.entity_id for s in self.hass.states.async_all("todo") if s.entity_id != self.todo and self.list_zone(s.entity_id))
+
+    def list_zone(self, entity_id: str) -> str | None:
+        """A list named after a zone ("Home", "Work") is that zone's to-do list: its zone id."""
+        state = self.hass.states.get(entity_id)
+        name = state.name.strip().lower() if state else ""
+        return next((z for z in self._zones() if name and self._zone_state(z).lower() == name), None)
+
+    async def _read_list(self, entity_id: str) -> list[dict[str, Any]] | None:
+        """Open items of one list; None (and a logged problem) if it can't be read."""
+        key = "tasks_unreadable" if entity_id == self.todo else f"list_unreadable:{entity_id}"
         try:
             resp = await self.hass.services.async_call(
                 "todo",
                 "get_items",
                 {"status": ["needs_action"]},
-                target={"entity_id": self.todo},
+                target={"entity_id": entity_id},
                 blocking=True,
                 return_response=True,
             )
         except Exception as err:  # list unavailable, e.g. Google offline
             self.problems.report(
-                "tasks_unreadable",
-                f"Can't read the task list {self.todo}: {err or type(err).__name__}. Reminders added meanwhile wait until it's back.",
+                key,
+                f"Can't read the task list {entity_id}: {err or type(err).__name__}. Reminders added meanwhile wait until it's back.",
                 notify_after=timedelta(minutes=10),
             )
-            return
-        self.problems.resolved("tasks_unreadable", f"The task list {self.todo} can be read again.")
-        items = (resp or {}).get(self.todo, {}).get("items", [])
-        open_uids = {item["uid"] for item in items}
+            return None
+        self.problems.resolved(key, f"The task list {entity_id} can be read again.")
+        return (resp or {}).get(entity_id, {}).get("items", [])
+
+    async def async_sync(self) -> None:
+        """Pick up new location tasks; follow renames; drop ones completed elsewhere.
+
+        Reads the main list and the extra lists. On a list named after a zone every task
+        is that zone's to-do; anywhere else the title decides (reminder, "… at X", or plain).
+        """
+        self._last_sync = dt_util.utcnow()
+        self._update_lists()
         zones = self._zones()
+        found: list[tuple[str, dict[str, Any]]] = []  # (list, item)
+        unreadable: set[str] = set()
+        for lst in self.lists:
+            items = await self._read_list(lst)
+            if items is None:
+                unreadable.add(lst)
+            else:
+                found += [(lst, item) for item in items]
+        if self.todo in unreadable:
+            return  # the main list decides what's done: wait till it's back
+        open_uids = {item["uid"] for _, item in found}
+        list_zones = {lst: self.list_zone(lst) for lst in self.lists if lst != self.todo}
         ask_claude: list[tuple[str, str]] = []
 
-        for item in items:
+        for lst, item in found:
             uid, summary = item["uid"], item.get("summary", "")
             known = self.reminders.get(uid)
-            if known is not None and known.get("summary", summary) == summary:
+            zone_id = list_zones.get(lst)
+            if known is not None and known.get("summary", summary) == summary and known.get("list", self.todo) == lst:
                 if known.get("kind") != "list" and parse(summary) is None:
                     # Came from Claude: follow its current answer (re-asked after a prompt change).
                     answered, again = self.claude.lookup(uid, summary)
@@ -204,27 +259,40 @@ class NudgeEngine:
                         del self.reminders[uid]
                         continue
                 if known["state"] == WAITING:  # zones may have been added or renamed since
-                    known["zones"] = match_zones(known["place"], zones)
+                    if known.get("list_zone"):
+                        known["zones"] = [known["list_zone"]] if known["list_zone"] in zones else []
+                    else:
+                        known["zones"] = match_zones(known["place"], zones)
                 continue
-            # New, or renamed in Google Tasks: (re)parse the title. Rules first;
-            # if they can't read it, an earlier Claude answer, else ask Claude (logged).
+            # New, or renamed: (re)parse the title. Rules first; if they can't read it,
+            # an earlier Claude answer, else ask Claude (logged).
             parsed = parse(summary)
             item = parse_list_item(summary) if parsed is None else None
+            if item is None and parsed is None and zone_id:
+                # Any task on the "Home" list is a Home to-do: exactly that zone
+                # (match_zones("work") would also take "Mike's Work").
+                place = "home" if zone_id == "zone.home" else zones[zone_id].lower()
+                text = summary.strip()
+                item = ListItem(text=text[:1].upper() + text[1:], place=place)
             if item is not None:  # "Batteries at Costco": on Costco's list
                 if known is not None and known.get("kind") != "list":
                     await self._clear(uid)  # was a reminder before the rename
+                on_zone_list = zone_id is not None and item.place == ("home" if zone_id == "zone.home" else zones[zone_id].lower())
                 self.reminders[uid] = {
                     "kind": "list",
+                    "list": lst,
                     "summary": summary,
                     "text": item.text,
                     "place": item.place,
                     "event": "arrive",
                     "priority": "normal",
-                    "zones": match_zones(item.place, zones),
+                    "zones": [zone_id] if on_zone_list else match_zones(item.place, zones),
                     "state": WAITING,
                     "next_at": None,
                     "count": 0,
                 }
+                if on_zone_list:
+                    self.reminders[uid]["list_zone"] = zone_id
                 if not self.reminders[uid]["zones"] and (known is None or known["place"] != item.place):
                     self.hass.async_create_task(self._ask_where(uid))
                 continue
@@ -242,6 +310,7 @@ class NudgeEngine:
                 known.update(summary=summary, text=parsed.text, priority=parsed.priority)
                 continue
             rem = {
+                "list": lst,
                 "summary": summary,
                 "text": parsed.text,
                 "place": parsed.place,
@@ -260,9 +329,11 @@ class NudgeEngine:
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
 
-        for uid in [u for u in self.reminders if u not in open_uids]:
+        for uid in [u for u, r in self.reminders.items() if u not in open_uids and r.get("list", self.todo) not in unreadable]:
             await self._clear(uid)
             del self.reminders[uid]
+        if not unreadable:
+            self.categories.forget(open_uids)
         # A "Where is X?" question whose place has a zone now (answered, or a zone added by
         # hand): take it off the phone. Sent again here (the sync right after the zone is made, or the first one after a
         # restart), so a clear that never reached the phone (seen 2026-12-12) gets a second try.
@@ -361,7 +432,7 @@ class NudgeEngine:
         self._last_refresh = dt_util.utcnow()
         try:
             await self.hass.services.async_call(
-                "homeassistant", "update_entity", {"entity_id": self.todo}, blocking=True
+                "homeassistant", "update_entity", {"entity_id": self.lists}, blocking=True
             )
         except Exception as err:  # offline, or the list doesn't support it: use what we have
             self.problems.report("tasks_refresh", f"Couldn't ask Google Tasks for new tasks: {err or type(err).__name__}")
@@ -397,28 +468,28 @@ class NudgeEngine:
         return True
 
     async def async_done(self, uid: str) -> bool:
-        """Tick a reminder off here, on the phone and in the task list. False if unknown."""
+        """Tick a reminder off here, on the phone and in its task list. False if unknown."""
         if uid not in self.reminders:
             return False
         await self._clear(uid)
-        del self.reminders[uid]
+        lst = self.reminders.pop(uid).get("list", self.todo)
         self._save()
         await self.hass.services.async_call(
             "todo",
             "update_item",
             {"item": uid, "status": "completed"},
-            target={"entity_id": self.todo},
+            target={"entity_id": lst},
             blocking=False,
         )
         return True
 
-    async def async_task_summary(self, uid: str) -> str | None:
-        """The title of an open task in the list (None if it isn't there)."""
-        resp = await self.hass.services.async_call(
-            "todo", "get_items", {"status": ["needs_action"]}, target={"entity_id": self.todo}, blocking=True, return_response=True
-        )
-        items = (resp or {}).get(self.todo, {}).get("items", [])
-        return next((i.get("summary", "") for i in items if i["uid"] == uid), None)
+    async def async_find_task(self, uid: str) -> tuple[str, str] | None:
+        """(title, list) of an open task in any of the lists read; None if it isn't there."""
+        for lst in self.lists:
+            for item in await self._read_list(lst) or []:
+                if item["uid"] == uid:
+                    return item.get("summary", ""), lst
+        return None
 
     async def async_move_to_place(self, uid: str, zone_name: str | None) -> str:
         """Give a task a zone by renaming it "<task> at <zone>" in the list, so it goes on
@@ -427,11 +498,16 @@ class NudgeEngine:
         rem = self.reminders.get(uid)
         if rem is not None and rem.get("kind") != "list":
             raise ValueError(f"“{rem['summary']}” is a reminder; change its place in the task itself")
-        text = rem["text"] if rem is not None else await self.async_task_summary(uid)
-        if text is None:
+        if rem is not None:
+            text, lst = rem["text"], rem.get("list", self.todo)
+        elif (found := await self.async_find_task(uid)) is not None:
+            text, lst = found
+        else:
             raise ValueError(f"No open task with id {uid}")
         text = text.strip().rstrip(".!")
         if not zone_name:
+            if rem is not None and rem.get("list_zone"):
+                raise ValueError(f"“{text}” is on a zone's own list; it can only move to another zone")
             new = text
         else:
             zones = self._zones()
@@ -443,11 +519,20 @@ class NudgeEngine:
             if item is None or zone_id not in match_zones(item.place, zones):
                 raise ValueError(f"Nudge wouldn't read “{new}” as a to-do at {zone_name}; rename the task first")
         await self.hass.services.async_call(
-            "todo", "update_item", {"item": uid, "rename": new}, target={"entity_id": self.todo}, blocking=True
+            "todo", "update_item", {"item": uid, "rename": new}, target={"entity_id": lst}, blocking=True
         )
         _LOGGER.info("Task %s renamed to %r (%s)", uid, new, f"to-do at {zone_name}" if zone_name else "no place")
         await self.async_sync()
         return new
+
+    async def async_set_category(self, uid: str, name: str | None) -> str | None:
+        """Put a task in a category ("" or None: none). ValueError if the task isn't open."""
+        if uid not in self.reminders and await self.async_find_task(uid) is None:
+            raise ValueError(f"No open task with id {uid}")
+        result = self.categories.set(uid, name)
+        _LOGGER.info("Task %s: category %s", uid, result or "none")
+        self._save()  # the screen shows it
+        return result
 
     # -- notifications ---------------------------------------------------
 
@@ -613,9 +698,9 @@ class NudgeEngine:
             del self.reminders[uid]
         await self._clear_list(zone_name)
         self._save()
-        for uid in items:
+        for uid, rem in items.items():
             await self.hass.services.async_call(
-                "todo", "update_item", {"item": uid, "status": "completed"}, target={"entity_id": self.todo}, blocking=False
+                "todo", "update_item", {"item": uid, "status": "completed"}, target={"entity_id": rem.get("list", self.todo)}, blocking=False
             )
 
     # -- auto zones ------------------------------------------------------

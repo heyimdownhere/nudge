@@ -47,7 +47,8 @@
           "auto_zones": "Find unknown places on OpenStreetMap",
           "zone_search_km": "Search this far from home",
           "zone_radius_m": "Size of new zones",
-          "refresh_seconds": "Fetch Google Tasks every"
+          "refresh_seconds": "Fetch Google Tasks every",
+          "extra_lists": "Also read these lists"
         },
         "data_description": {
           "claude_api_key": "When the built-in rules can't read a task, Nudge logs it and asks Claude Haiku (cheapest model, about $0.0001 a task, once per task). Leave empty to use the rules only.",
@@ -55,7 +56,8 @@
           "auto_zones": "When a reminder names a place with no zone, Nudge looks it up near home and asks on your phone: Use it / I'm here now. Off: you only get the I'm here now button.",
           "zone_search_km": "Only places within this distance of home are suggested.",
           "zone_radius_m": "Radius of zones Nudge creates. 150 m suits a shop; make it bigger for a campus or a mall.",
-          "refresh_seconds": "Home Assistant only fetches Google Tasks every 30 minutes on its own. Each fetch is one Google API call: 30 s (the minimum) is about 2,880 a day, well inside the free 50,000."
+          "refresh_seconds": "Home Assistant only fetches Google Tasks every 30 minutes on its own. Each fetch is one Google API call: 30 s (the minimum) is about 2,880 a day, well inside the free 50,000.",
+          "extra_lists": "Besides your main task list. A list named after a zone (Home, Work) counts as that zone's to-do list: everything on it shows up when you're there. Not set: every list named after a zone."
         }
       }
     }
@@ -143,6 +145,20 @@
         "once_a_day": {
           "name": "Once a day",
           "description": "Show it at most once a day."
+        }
+      }
+    },
+    "set_category": {
+      "name": "Set category",
+      "description": "Puts a task in a category such as Errands or Chores (a new name is added to the choices). Leave the category empty to clear it.",
+      "fields": {
+        "uid": {
+          "name": "Task id",
+          "description": "The task's uid in its list."
+        },
+        "category": {
+          "name": "Category",
+          "description": "The category's name. Empty = none."
         }
       }
     }

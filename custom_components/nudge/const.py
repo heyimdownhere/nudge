@@ -21,6 +21,7 @@ CONF_CLAUDE_KEY = "claude_api_key"
 CONF_CLAUDE_CAP = "claude_daily_cap"
 DEFAULT_CLAUDE_CAP = 100  # calls a day; ~$0.0001 each with Claude Haiku
 CONF_QUIET_START = "quiet_start"
+CONF_EXTRA_LISTS = "extra_lists"  # more to-do lists to read (default: the ones named after a zone)
 CONF_QUIET_END = "quiet_end"
 DEFAULT_QUIET_START = "22:00:00"
 DEFAULT_QUIET_END = "07:00:00"

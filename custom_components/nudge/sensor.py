@@ -65,6 +65,8 @@ class NudgeRemindersSensor(SensorEntity):
                     "suggestion": rem.get("suggestion"),  # OpenStreetMap guess for a place with no zone
                     # the name the person's state shows there ("home", "Costco"); key of place_options
                     "zone": self._engine._zone_state(rem["zones"][0]) if rem["zones"] else None,
+                    "list": rem.get("list", self._engine.todo),  # the to-do list it lives in
+                    "on_zone_list": bool(rem.get("list_zone")),  # on a list named after its zone
                 }
             )
         # Reminding first, then the rest by text
@@ -77,6 +79,8 @@ class NudgeRemindersSensor(SensorEntity):
         return {
             "reminders": items,
             "todo_entity": self._engine.todo,
+            "todo_lists": self._engine.lists,  # every list read (the screen loads plain to-dos from these)
+            "categories": {"names": self._engine.categories.names, "items": self._engine.categories.items},
             "snooze_minutes": int(self._engine.snooze.total_seconds() // 60),
             "zone_radius_m": self._engine.zone_radius,
             "place_options": self._engine.place_options(),  # zone -> {"delay": min, "daily": bool}

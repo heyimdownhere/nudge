@@ -26,6 +26,8 @@ SERVICE_SCHEMA = vol.Schema({vol.Required("uid"): cv.string})
 PLACE_SCHEMA = SERVICE_SCHEMA.extend({vol.Required("latitude"): cv.latitude, vol.Required("longitude"): cv.longitude})
 # zone = the zone's name ("Costco", "home"); empty = no place (a plain task again)
 MOVE_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional("zone"): vol.Any(None, cv.string)})
+# category = a name ("Errands"; a new one is added to the choices); empty = none
+CATEGORY_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional("category"): vol.Any(None, cv.string)})
 PLACE_OPTIONS_SCHEMA = vol.Schema(
     {
         vol.Required("zone"): cv.string,
@@ -68,11 +70,19 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     async def move_to_place(call: ServiceCall) -> None:
         uid, zone = call.data["uid"], call.data.get("zone") or None
         for engine in engines():
-            if uid in engine.reminders or await engine.async_task_summary(uid) is not None:
+            if uid in engine.reminders or await engine.async_find_task(uid) is not None:
                 try:
                     await engine.async_move_to_place(uid, zone)
                 except ValueError as err:
                     raise ServiceValidationError(str(err)) from err
+                return
+        raise ServiceValidationError(f"No open task with id {uid} (already done?)")
+
+    async def set_category(call: ServiceCall) -> None:
+        uid = call.data["uid"]
+        for engine in engines():
+            if uid in engine.reminders or await engine.async_find_task(uid) is not None:
+                await engine.async_set_category(uid, call.data.get("category"))
                 return
         raise ServiceValidationError(f"No open task with id {uid} (already done?)")
 
@@ -85,6 +95,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(DOMAIN, "set_place", set_place, PLACE_SCHEMA)
     hass.services.async_register(DOMAIN, "move_to_place", move_to_place, MOVE_SCHEMA)
     hass.services.async_register(DOMAIN, "set_place_options", set_place_options, PLACE_OPTIONS_SCHEMA)
+    hass.services.async_register(DOMAIN, "set_category", set_category, CATEGORY_SCHEMA)
     return True
 
 

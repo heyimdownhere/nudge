@@ -17,6 +17,7 @@ from .const import (
     CONF_AUTO_ZONES,
     CONF_CLAUDE_CAP,
     CONF_CLAUDE_KEY,
+    CONF_EXTRA_LISTS,
     CONF_NOTIFY,
     CONF_PERSON,
     CONF_REFRESH_SECONDS,
@@ -148,6 +149,14 @@ class NudgeOptionsFlow(OptionsFlow):
                     min=MIN_REFRESH_SECONDS, max=1800, step=30, mode=selector.NumberSelectorMode.BOX, unit_of_measurement="s"
                 )
             )
+        )
+        main = self.config_entry.data[CONF_TODO]
+        extra = opts.get(CONF_EXTRA_LISTS)
+        if extra is None:  # not chosen yet: the lists named after a zone, as Nudge reads them now
+            engine = self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id)
+            extra = [e for e in engine.lists if e != main] if engine else []
+        fields[vol.Optional(CONF_EXTRA_LISTS, default=extra)] = selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="todo", multiple=True, exclude_entities=[main])
         )
         fields[vol.Required(CONF_AUTO_ZONES, default=opts.get(CONF_AUTO_ZONES, True))] = selector.BooleanSelector()
         fields[vol.Required(CONF_ZONE_SEARCH_KM, default=opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))] = (
