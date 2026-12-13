@@ -21,9 +21,9 @@ Ticking a task off anywhere (in Google Tasks, or with **✅ Done** / **✅ All d
 ## What it looks like
 On your phone, Nudge notifications have buttons, so you never need to open anything. The **Nudge** screen in Home Assistant (in the phone app and in a browser on your computer) shows everything at once.
 
-![Two phones. Left: the notification shade with three Nudge notifications: "At Home, reminder 2: Take the bins out" with Done and 15 min buttons; "At Costco: 3 on your list" with All done and Open list; "Where is Maple Street Library?" with Use it, I am here now and Pick on map. Right: the Nudge screen in the Home Assistant app with counts for reminding now, waiting and lists, a quick-add box, and two reminders with Done and snooze buttons.](docs/img/phone.png)
+![Two phones. Left: the notification shade with three Nudge notifications: "At Home, reminder 2: Take the bins out" with Done and 15 min buttons; "At Costco: 3 on your list" with All done and Open list; "Where is Maple Street Library?" with Use it, I am here now and Pick on map. Right: the Nudge screen in the Home Assistant app with counts for reminding now, waiting, lists and to-do, a quick-add box, and two reminders with Done and snooze buttons.](docs/img/phone.png)
 
-![The Nudge screen in Home Assistant in a desktop browser, with the sidebar on the left: counts, quick add, reminders that are going off now, a place that needs a zone with a Pick on map button, waiting reminders grouped by Home, Gym and Work, and the Costco and Hardware Store lists.](docs/img/pc.png)
+![The Nudge screen in Home Assistant in a desktop browser, with the sidebar on the left: counts, quick add, reminders that are going off now, a place that needs a zone with a Pick on map button, waiting reminders grouped by Home, Gym and Work and the Costco and Hardware Store lists.](docs/img/pc.png)
 
 <sub>Example data. The screenshots come from the real Nudge screen code; `scripts/screenshots/shoot.js` regenerates them.</sub>
 
@@ -144,8 +144,9 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 - **Reminding now** at the top, with **Done** and **Snooze** buttons (they also clear the phone notification).
 - **Needs a place**: reminders for places without a zone, with **Pick on map** (the OpenStreetMap guess is pre-pinned when there is one; the zone size from Nudge's settings is drawn around the pin).
 - **Waiting**, grouped by place (Home first), showing arrive or leave; and your **place lists** (Costco, Hy-Vee, ...). Tap a circle to tick one off.
-- **Swipe** a reminder left or right to tick it off. The Done message has **Undo** (it reopens the task).
-- **The three counts at the top** are filters: tap one to show only that group, tap it again for everything.
+- **To-do**: everything else in your task list (tasks without a place), oldest due date first so overdue ones are on top (red), today in amber. Tick or swipe one off and it's completed in Google Tasks. Long lists show 8 with **Show all**.
+- **Swipe** a reminder or to-do left or right to tick it off. The Done message has **Undo** (it reopens the task).
+- **The four counts at the top** (Reminding now, Waiting, Lists, To-do) are filters: tap one to show only that group, tap it again for everything.
 - **Quick add**: type it as you would say it ("Buy milk when I get home", "Batteries at Costco"); it goes into your task list, and Nudge reads it from there like any other task.
 
 It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below. The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.

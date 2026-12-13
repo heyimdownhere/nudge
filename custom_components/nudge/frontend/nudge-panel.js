@@ -1,6 +1,8 @@
 // Nudge: the sidebar screen. A plain web component (no build step, no imports):
 // Home Assistant sets `hass` on every state change, we redraw the list from the
 // Nudge reminders sensor(s), and act through nudge.done / nudge.snooze / todo.add_item.
+// The To-do section is the rest of the task list (tasks without a place), read with
+// todo/item/list and ticked off with todo.update_item.
 
 const ICON_HOME = "mdi:home-variant";
 const ICON_PLACE = "mdi:map-marker";
@@ -30,6 +32,8 @@ class NudgePanel extends HTMLElement {
     this._busy = new Set(); // uids with a tap in flight: drawn faded, buttons off
     this._gone = new Set(); // uids ticked off here: hidden until the sensor drops them
     this._lastStates = null;
+    this._todos = []; // open tasks in the list, from todo/item/list (plain to-dos are picked out in _data)
+    this._todoOpen = false; // "Show all" pressed on the To-do section
   }
 
   set narrow(v) {
@@ -47,10 +51,18 @@ class NudgePanel extends HTMLElement {
     if (this._menu) this._menu.hass = hass;
     // Redraw only when a Nudge sensor changed: hass is set on every state change anywhere
     // in HA, and redrawing then would cut a swipe or a tap short.
-    const sig = this._sensors().map((s) => `${s.entity_id}@${s.last_updated}`).join("|");
+    const sensors = this._sensors();
+    const sig = sensors.map((s) => `${s.entity_id}@${s.last_updated}`).join("|");
     if (sig !== this._lastSig) {
       this._lastSig = sig;
       this._render();
+    }
+    // The task list's state is its open count: re-read the items when it (or the list) changes.
+    const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
+    const tsig = todo && `${todo}@${hass.states[todo]?.last_updated}`;
+    if (tsig !== this._todoSig) {
+      this._todoSig = tsig;
+      this._loadTodos(todo);
     }
     if (!this._pickChecked) {
       this._pickChecked = true; // first data in: a pick link from the notification can be served now
@@ -81,14 +93,40 @@ class NudgePanel extends HTMLElement {
       }
     }
     const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
+    // Plain to-dos: open tasks Nudge doesn't track (a task with a place is a reminder above).
+    const tracked = new Set(sensors.flatMap((s) => (s.attributes.reminders || []).map((r) => r.uid)));
+    const plain = this._todos
+      .filter((t) => !tracked.has(t.uid) && !this._gone.has(t.uid))
+      .map((t) => ({ uid: t.uid, text: t.summary, due: t.due || null, todo, plain: true }))
+      .sort(byDue);
     return {
       found: sensors.length > 0,
       todo,
+      plain,
       reminding: items.filter((i) => i.status === "reminding"),
       noZone: items.filter((i) => i.status === "no zone"),
       waiting: items.filter((i) => i.status === "waiting"),
       lists: items.filter((i) => i.status === "on list"),
     };
+  }
+
+  async _loadTodos(entity) {
+    if (!entity || !this._hass.callWS) {
+      this._todos = [];
+      return;
+    }
+    const seq = (this._todoSeq = (this._todoSeq || 0) + 1);
+    try {
+      const res = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
+      if (seq !== this._todoSeq) return; // a newer read is on its way
+      this._todos = (res.items || []).filter((t) => t.status === "needs_action");
+      this._todoError = null;
+    } catch (err) {
+      if (seq !== this._todoSeq) return;
+      this._todoError = err.message || String(err);
+      console.warn("Nudge: couldn't read the to-do list", entity, err);
+    }
+    this._render();
   }
 
   // -- actions ------------------------------------------------------------
@@ -100,7 +138,12 @@ class NudgePanel extends HTMLElement {
     this._busy.add(uid);
     this._render();
     try {
-      await this._hass.callService("nudge", service, { uid });
+      if (item && item.plain) {
+        // A plain to-do: Nudge has nothing to do with it, so tick it off in the list itself.
+        await this._hass.callService("todo", "update_item", { item: uid, status: "completed" }, { entity_id: item.todo });
+      } else {
+        await this._hass.callService("nudge", service, { uid });
+      }
       if (service === "done") {
         this._gone.add(uid);
         if (item) this._undoToast(item);
@@ -353,7 +396,7 @@ class NudgePanel extends HTMLElement {
 
   _item(uid) {
     const d = this._data();
-    return [...d.reminding, ...d.noZone, ...d.waiting, ...d.lists].find((i) => i.uid === uid);
+    return [...d.reminding, ...d.noZone, ...d.waiting, ...d.lists, ...d.plain].find((i) => i.uid === uid);
   }
 
   // "Done" with Undo: undo reopens the task in the list, and Nudge picks it up again
@@ -370,6 +413,7 @@ class NudgePanel extends HTMLElement {
               try {
                 await this._hass.callService("todo", "update_item", { item: item.uid, status: "needs_action" }, { entity_id: item.todo });
                 this._gone.delete(item.uid);
+                if (item.plain) this._loadTodos(item.todo);
                 this._render();
               } catch (err) {
                 this._toast(`Couldn't undo: ${err.message || err}`);
@@ -432,6 +476,10 @@ class NudgePanel extends HTMLElement {
     this._swipeSetup(root.querySelector(".content"));
     root.querySelector(".content").addEventListener("click", (e) => {
       if (this._swallowClick) return void (this._swallowClick = false); // the end of a swipe, not a tap
+      if (e.target.closest("[data-more]")) {
+        this._todoOpen = !this._todoOpen;
+        return void this._render();
+      }
       const btn = e.target.closest("[data-uid]");
       if (btn) this._act(btn.dataset.uid, btn.dataset.act);
     });
@@ -450,14 +498,15 @@ class NudgePanel extends HTMLElement {
     root.querySelector(".stats").innerHTML = `
       ${stat(d.reminding.length, "Reminding now", "hot", "mdi:bell-ring", "hot", this._filter)}
       ${stat(d.waiting.length + d.noZone.length, "Waiting", "", "mdi:map-marker-outline", "waiting", this._filter)}
-      ${stat(listCount, listPlaces ? `On ${listPlaces} list${listPlaces > 1 ? "s" : ""}` : "On lists", "cool", "mdi:cart-outline", "lists", this._filter)}`;
+      ${stat(listCount, listPlaces ? `On ${listPlaces} list${listPlaces > 1 ? "s" : ""}` : "On lists", "cool", "mdi:cart-outline", "lists", this._filter)}
+      ${stat(d.plain.length, "To-do", "cool", "mdi:format-list-checks", "todo", this._filter)}`;
 
     const content = root.querySelector(".content");
     if (!d.found) {
       content.innerHTML = empty("mdi:map-marker-question", "Nudge isn't running", "Add the Nudge integration in Settings → Devices & services.");
       return;
     }
-    const total = d.reminding.length + d.noZone.length + d.waiting.length + d.lists.length;
+    const total = d.reminding.length + d.noZone.length + d.waiting.length + d.lists.length + d.plain.length;
     if (!total) {
       content.innerHTML = empty("mdi:check-circle-outline", "All clear", "Nothing to nag you about. Add one above or ask Assist.");
       return;
@@ -465,9 +514,9 @@ class NudgePanel extends HTMLElement {
 
     // A tapped count tile shows only its group (tap it again for everything).
     const show = (group) => !this._filter || this._filter === group;
-    const shown = { hot: d.reminding.length, waiting: d.waiting.length + d.noZone.length, lists: d.lists.length };
+    const shown = { hot: d.reminding.length, waiting: d.waiting.length + d.noZone.length, lists: d.lists.length, todo: d.plain.length };
     if (this._filter && !shown[this._filter]) {
-      const what = { hot: "Nothing is reminding you right now.", waiting: "No reminders waiting.", lists: "Your place lists are empty." };
+      const what = { hot: "Nothing is reminding you right now.", waiting: "No reminders waiting.", lists: "Your place lists are empty.", todo: "Nothing left to do." };
       content.innerHTML = empty("mdi:filter-variant-remove", what[this._filter], "Tap the highlighted box again to see everything.");
       return;
     }
@@ -490,6 +539,8 @@ class NudgePanel extends HTMLElement {
       html += `<h2>Lists</h2>`;
       html += groupBy(d.lists).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "list")}</div>`).join("");
     }
+    if (show("todo") && d.plain.length) html += this._todoBlock(d.plain);
+    if (show("todo") && this._todoError) html += `<div class="hint bad">Couldn't read the to-do list: ${esc(this._todoError)}</div>`;
     content.innerHTML = html;
   }
 
@@ -538,6 +589,29 @@ class NudgePanel extends HTMLElement {
       </div>`, "card-swipe");
   }
 
+  // Tasks without a place, oldest due date first (overdue on top), undated last. Long lists
+  // show the first TODO_SHOWN with "Show all"; the To-do filter box shows everything.
+  _todoBlock(items) {
+    const all = this._todoOpen || this._filter === "todo";
+    const rows = (all ? items : items.slice(0, TODO_SHOWN))
+      .map((t) => {
+        const busy = this._busy.has(t.uid);
+        const due = dueLabel(t.due);
+        return swipeable(t.uid, `
+          <div class="row swipe-front ${busy ? "busy" : ""}">
+            <button class="tick" title="Done" aria-label="Mark ${esc(t.text)} done" data-uid="${esc(t.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
+            <div class="row-text">${esc(t.text)}</div>
+            ${due ? `<span class="due ${due.kind}">${esc(due.text)}</span>` : ""}
+          </div>`);
+      })
+      .join("");
+    const more =
+      items.length <= TODO_SHOWN || this._filter === "todo"
+        ? ""
+        : `<button class="more" data-more>${this._todoOpen ? "Show fewer" : `Show all ${items.length}`}</button>`;
+    return `<h2>To-do</h2><div class="card todo">${rows}${more}</div>`;
+  }
+
   _placeBlock(place, rs, kind) {
     const icon = place === "home" ? ICON_HOME : kind === "list" ? "mdi:cart-outline" : ICON_PLACE;
     const rows = rs
@@ -563,6 +637,34 @@ class NudgePanel extends HTMLElement {
         ${rows}
       </div>`;
   }
+}
+
+const TODO_SHOWN = 8;
+
+// Google Tasks due dates are days ("2026-12-12"): compare them as local calendar days.
+function parseDay(due) {
+  const [y, m, d] = due.slice(0, 10).split("-").map(Number);
+  return new Date(y, m - 1, d);
+}
+
+function dueLabel(due) {
+  if (!due || !/^\d{4}-\d\d-\d\d/.test(due)) return null;
+  const day = parseDay(due);
+  const now = new Date();
+  const n = Math.round((day - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 86400000);
+  const date = day.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(day.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),
+  });
+  if (n < 0) return { kind: "late", text: n === -1 ? "Yesterday" : date };
+  if (n === 0) return { kind: "today", text: "Today" };
+  return { kind: "", text: n === 1 ? "Tomorrow" : date };
+}
+
+function byDue(a, b) {
+  if (!a.due !== !b.due) return a.due ? -1 : 1; // undated last
+  return (a.due || "").localeCompare(b.due || "") || a.text.localeCompare(b.text);
 }
 
 const coords = (ll) => `Pin at ${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)}`;
@@ -682,7 +784,7 @@ ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
 .logo ha-icon { --mdc-icon-size: 20px; }
 main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
 
-.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .stat {
   font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
   transition: border-color .15s, box-shadow .15s, transform .1s;
@@ -798,6 +900,14 @@ h2 {
 .chip.high { background: rgba(255,176,32,.18); color: var(--nudge-amber); }
 .chip.low { background: rgba(127,127,127,.18); color: var(--muted); }
 .card.warn { border-color: rgba(255,176,32,.3); }
+.card.todo { padding: 4px 0; }
+.due { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.due.today { color: var(--nudge-amber); font-weight: 600; }
+.due.late { color: var(--nudge-red); }
+.more {
+  display: block; width: 100%; border: 0; border-top: 1px solid var(--line); background: none; color: var(--nudge-green);
+  font: inherit; font-size: 14px; font-weight: 600; padding: 12px; cursor: pointer;
+}
 .note { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--muted); padding: 12px 14px 4px; line-height: 1.4; }
 .note ha-icon { color: var(--nudge-amber); flex: none; }
 
