@@ -418,6 +418,9 @@ class NudgeEngine:
                 self.hass.async_create_task(self._fire(uid))
         if self._where and self._list_due(self._where, now):
             self.hass.async_create_task(self._show_list_if_due(self._where, now))
+        if self._where and self.place_opts.slot_due(self._where, dt_util.as_local(now)):
+            self.place_opts.mark_slot(self._where, dt_util.as_local(now))  # now, so the next tick skips it
+            self.hass.async_create_task(self._show_list_at_set_time(self._where, now))
         # The todo entity only changes state when its open count does, so also
         # re-read it now and then (catches edits and renames), and now and then
         # have Google fetched again (refresh_seconds option). The 2 s slack keeps a
@@ -605,6 +608,8 @@ class NudgeEngine:
         if zone_name == "not_home":
             self.place_opts.save()
             return
+        # Set times before arrival don't count: arriving shows the list the usual way.
+        self.place_opts.mark_slot(zone_name, dt_util.now())
         delay = self.place_opts.get(zone_name)["delay"]
         now = dt_util.utcnow()
         due = self._after_quiet(now + timedelta(minutes=delay)) if delay else now
@@ -632,6 +637,18 @@ class NudgeEngine:
         await self._post_list(zone_name)
         self.place_opts.mark_shown(zone_name, today)
 
+    async def _show_list_at_set_time(self, zone_name: str, now: datetime) -> None:
+        """A set time (e.g. 10:00) while there: the list again, unless it's empty or quiet hours."""
+        if self._after_quiet(now) != now:
+            _LOGGER.debug("%s's set time falls in quiet hours: skipped", zone_name)
+            return
+        items = self._list_items(zone_name)
+        if not items:
+            _LOGGER.debug("%s's set time: nothing on its list", zone_name)
+            return
+        _LOGGER.info("Set time at %s: showing its %d to-do(s)", zone_name, len(items))
+        await self._post_list(zone_name)
+
     async def async_list_later(self, zone_name: str) -> None:
         """Later: take the list off the phone, and show it again in an hour if still there."""
         await self._clear_list(zone_name)
@@ -646,9 +663,15 @@ class NudgeEngine:
         names = {self._zone_state(z) for z in self._zones()}
         return {name: self.place_opts.get(name) for name in sorted(names) if name}
 
-    async def async_set_place_options(self, zone_name: str, delay: int | None, daily: bool | None) -> dict[str, Any]:
-        current = self.place_opts.set(zone_name, delay, daily)
-        _LOGGER.info("To-do list timing for %s: after %s min, once a day: %s", zone_name, current["delay"], current["daily"])
+    async def async_set_place_options(
+        self, zone_name: str, delay: int | None, daily: bool | None, times: list[str] | None = None
+    ) -> dict[str, Any]:
+        current = self.place_opts.set(zone_name, delay, daily, times)
+        self.place_opts.mark_slot(zone_name, dt_util.now())  # a time already past today waits for tomorrow
+        _LOGGER.info(
+            "To-do list timing for %s: after %s min, once a day: %s, set times: %s",
+            zone_name, current["delay"], current["daily"], ", ".join(current["times"]) or "none",
+        )
         self._save()  # the screen shows the new timing
         return current
 

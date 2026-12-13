@@ -850,15 +850,39 @@ class NudgePanel extends HTMLElement {
   }
 
   _openTiming(zone) {
-    const cur = this._data().placeOptions[zone] || { delay: 0, daily: false };
+    const cur = this._data().placeOptions[zone] || { delay: 0, daily: false, times: [] };
     let delay = cur.delay;
+    let times = [...(cur.times || [])];
     const body = `
       <div class="sec">Show the list on your phone</div>
       <div class="opts">${DELAYS.map((d) => `<button class="opt ${d === delay ? "on" : ""}" data-delay="${d}">${d ? `After ${d} min` : "On arrival"}</button>`).join("")}</div>
       <div class="sec-note">After some time there: nothing is sent if you leave sooner. Quiet hours hold it till morning.</div>
       <label class="check"><input type="checkbox" ${cur.daily ? "checked" : ""}> At most once a day</label>
+      <div class="sec">While you're there, also at</div>
+      <div class="opts times"></div>
+      <div class="sec-note">The list shows again at these times if you're there and something is on it. Not in quiet hours.</div>
       <div class="sheet-foot"><div class="picked"></div><button class="save">Save</button></div>`;
     const { sheet, close } = this._sheet(`${title(zone)} to-dos`, "When they show up", body);
+    const timesBox = sheet.querySelector(".times");
+    const drawTimes = () => {
+      timesBox.innerHTML =
+        times.map((t) => `<button class="opt on" data-time="${t}" title="Remove">${esc(clock(t))} ✕</button>`).join("") +
+        (times.length < MAX_TIMES
+          ? `<span class="opt date"><input type="time" step="900" aria-label="Add a time"><button class="add-time" title="Add">+</button></span>`
+          : "");
+      timesBox.querySelectorAll("[data-time]").forEach((b) =>
+        b.addEventListener("click", () => {
+          times = times.filter((t) => t !== b.dataset.time);
+          drawTimes();
+        })
+      );
+      timesBox.querySelector(".add-time")?.addEventListener("click", () => {
+        const t = timesBox.querySelector("input").value.slice(0, 5); // "HH:MM"
+        if (t && !times.includes(t)) times = [...times, t].sort();
+        drawTimes();
+      });
+    };
+    drawTimes();
     sheet.querySelectorAll("[data-delay]").forEach((b) =>
       b.addEventListener("click", () => {
         delay = +b.dataset.delay;
@@ -867,8 +891,8 @@ class NudgePanel extends HTMLElement {
     );
     sheet.querySelector(".save").addEventListener("click", () => {
       const daily = sheet.querySelector(".check input").checked;
-      this._change(close, () => this._hass.callService("nudge", "set_place_options", { zone, delay_minutes: delay, once_a_day: daily }),
-        `${title(zone)}: ${timingLabel({ delay, daily }).toLowerCase()}`);
+      this._change(close, () => this._hass.callService("nudge", "set_place_options", { zone, delay_minutes: delay, once_a_day: daily, times }),
+        `${title(zone)}: ${timingLabel({ delay, daily, times }).toLowerCase()}`);
     });
   }
 
@@ -954,6 +978,7 @@ class NudgePanel extends HTMLElement {
 const LATE_SHOWN = 5; // overdue to-dos shown before "Show all"
 const OLD_DAYS = 60; // "Clear old" offers to-dos overdue longer than this
 const DELAYS = [0, 5, 10, 20, 30, 60]; // minutes there before a zone's list shows
+const MAX_TIMES = 6; // set times per zone (place_options.MAX_TIMES)
 
 // Google Tasks due dates are days ("2026-12-12"): compare them as local calendar days.
 function parseDay(due) {
@@ -1021,7 +1046,14 @@ function sortBar(current) {
 
 function timingLabel(o) {
   if (!o) return "On arrival";
-  return (o.delay ? `After ${o.delay} min` : "On arrival") + (o.daily ? " · once a day" : "");
+  const times = (o.times || []).map(clock).join(", ");
+  return (o.delay ? `After ${o.delay} min` : "On arrival") + (o.daily ? " · once a day" : "") + (times ? ` · ${times}` : "");
+}
+
+// "14:00" -> "2 PM", "10:30" -> "10:30 AM"
+function clock(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`;
 }
 
 function byDue(a, b) {
@@ -1326,6 +1358,7 @@ h2 .count { margin-left: 2px; letter-spacing: 0; }
 .opt.ghosted { background: none; color: var(--muted); }
 .opt.date { padding: 4px 6px 4px 12px; }
 .opt.date input { background: none; border: 0; color: var(--text); font: inherit; font-size: 14px; color-scheme: dark; }
+.opt.date .add-time { background: none; border: 0; color: var(--nudge-green); font: inherit; font-size: 18px; padding: 0 2px 0 6px; cursor: pointer; }
 .check { display: flex; align-items: center; gap: 10px; margin: 10px 16px 14px; font-size: 15px; }
 .check input { width: 20px; height: 20px; accent-color: var(--nudge-green); }
 .old-list { max-height: 50vh; overflow: auto; margin: 4px 16px 8px; }

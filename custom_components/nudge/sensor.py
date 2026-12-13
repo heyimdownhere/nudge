@@ -83,7 +83,7 @@ class NudgeRemindersSensor(SensorEntity):
             "categories": {"names": self._engine.categories.names, "items": self._engine.categories.items},
             "snooze_minutes": int(self._engine.snooze.total_seconds() // 60),
             "zone_radius_m": self._engine.zone_radius,
-            "place_options": self._engine.place_options(),  # zone -> {"delay": min, "daily": bool}
+            "place_options": self._engine.place_options(),  # zone -> {"delay": min, "daily": bool, "times": ["HH:MM"]}
             "reminding": sum(i["status"] == "reminding" for i in items),
             "claude_fallback": "on" if claude.enabled else "off",
             "claude_calls_today": claude.today.get("calls", 0) if claude.today.get("date") else 0,

@@ -16,7 +16,7 @@ from homeassistant.loader import async_get_integration
 from . import assist, panel
 from .const import DOMAIN
 from .engine import NudgeEngine
-from .place_options import MAX_DELAY
+from .place_options import MAX_DELAY, MAX_TIMES
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +33,8 @@ PLACE_OPTIONS_SCHEMA = vol.Schema(
         vol.Required("zone"): cv.string,
         vol.Optional("delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_DELAY)),
         vol.Optional("once_a_day"): cv.boolean,
+        # set times of day ("10:00") when the list shows again while there; [] clears them
+        vol.Optional("times"): vol.All(cv.ensure_list, [cv.time], vol.Length(max=MAX_TIMES)),
     }
 )
 
@@ -88,7 +90,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     async def set_place_options(call: ServiceCall) -> None:
         for engine in engines():
-            await engine.async_set_place_options(call.data["zone"], call.data.get("delay_minutes"), call.data.get("once_a_day"))
+            times = call.data.get("times")
+            await engine.async_set_place_options(
+                call.data["zone"],
+                call.data.get("delay_minutes"),
+                call.data.get("once_a_day"),
+                None if times is None else [t.strftime("%H:%M") for t in times],
+            )
 
     hass.services.async_register(DOMAIN, "done", done, SERVICE_SCHEMA)
     hass.services.async_register(DOMAIN, "snooze", snooze, SERVICE_SCHEMA)

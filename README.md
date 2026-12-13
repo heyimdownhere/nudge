@@ -88,7 +88,8 @@ A task like **"Batteries at Costco"** or **"Fix the squeaky door at home"** (no 
 > **✅ All done** · **⏰ 1 h** · **📋 Open**
 
 - **When it shows** is set per zone on the Nudge screen (the ⏱ button on the zone's list): on arrival, or after 5 to 60 minutes there, and optionally at most once a day. Defaults: shops on arrival; Home after 20 minutes and once a day (coming and going doesn't repeat it); Work after 20 minutes. Leave before the time is up and nothing is sent; quiet hours hold a delayed list till morning. A restart in between doesn't lose it.
-- It doesn't nag: once per visit. It goes away when you leave, and comes back next time until everything is checked off.
+- **Set times while you're there**: also per zone (same ⏱ sheet), up to 6 times of day such as 10 AM and 2 PM. At each one, if you're at that place and something is on its list, the list shows again, so a long stay at home still brings your to-dos up. Not in quiet hours, not if the list is empty, and a time that passes before you arrive doesn't count (arriving shows the list the usual way). Missed by a restart, it still shows within 30 minutes.
+- It doesn't nag: once per visit, plus any set times. It goes away when you leave, and comes back next time until everything is checked off.
 - **⏰ 1 h** takes it away and shows it again in an hour if you're still there. **📋 Open** opens the Nudge screen's To-do tab, to tick items off one by one.
 - Tick items off anywhere and they drop off, even while the notification is up. **✅ All done** ticks off the whole list.
 - A plain task gets a zone from the Nudge screen too (tap it, pick the zone): Nudge renames it "… at Home" in Google Tasks, so the task list stays the one place everything lives.
@@ -164,7 +165,7 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 - **The two counts at the top of each tab** (Reminding now and Waiting; Place lists and To-do) are filters: tap one to show only that group, tap it again for everything.
 - **Quick add**: type it as you would say it ("Buy milk when I get home", "Batteries at Costco"); it goes into your task list, and Nudge reads it from there like any other task.
 
-It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below; `nudge.move_to_place` (a task's uid and a zone name, empty for none), `nudge.set_category` (uid and a category, empty for none) and `nudge.set_place_options` (zone, `delay_minutes`, `once_a_day`). The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.
+It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below; `nudge.move_to_place` (a task's uid and a zone name, empty for none), `nudge.set_category` (uid and a category, empty for none) and `nudge.set_place_options` (zone, `delay_minutes`, `once_a_day`, `times` as a list of 24-hour times such as `["10:00", "14:00"]`, empty to clear). The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.
 
 ## Dashboard
 Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:

@@ -57,6 +57,12 @@ set_place_options:
       required: false
       selector:
         boolean:
+    times:
+      required: false
+      example: ["10:00", "14:00"]
+      selector:
+        text:
+          multiple: true
 set_category:
   fields:
     uid:

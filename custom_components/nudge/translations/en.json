@@ -132,7 +132,7 @@
     },
     "set_place_options": {
       "name": "Zone to-do timing",
-      "description": "When a zone's to-do list shows on the phone: after this many minutes there (0 = on arrival), and whether at most once a day.",
+      "description": "When a zone's to-do list shows on the phone: after this many minutes there (0 = on arrival), whether at most once a day, and set times of day when it shows again while you are there.",
       "fields": {
         "zone": {
           "name": "Zone",
@@ -145,6 +145,10 @@
         "once_a_day": {
           "name": "Once a day",
           "description": "Show it at most once a day."
+        },
+        "times": {
+          "name": "Set times",
+          "description": "Times of day (24 h, e.g. 10:00 and 14:00) when the list shows again if you are there and it isn't empty. Skipped in quiet hours. An empty list clears them."
         }
       }
     },

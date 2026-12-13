@@ -106,10 +106,10 @@ async def test_delayed_list_waits_out_quiet_hours(hass, world, freezer):
 async def test_place_options_service_and_sensor(hass, world, daytime):
     _, eng = await setup(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}])
     opts = hass.states.get("sensor.nudge_reminders").attributes["place_options"]
-    assert opts["home"] == {"delay": 20, "daily": True} and opts["Gym"] == {"delay": 0, "daily": False}
+    assert opts["home"] == {"delay": 20, "daily": True, "times": []} and opts["Gym"] == {"delay": 0, "daily": False, "times": []}
     await hass.services.async_call(DOMAIN, "set_place_options", {"zone": "Gym", "delay_minutes": 5, "once_a_day": True}, blocking=True)
     await hass.async_block_till_done()
-    assert hass.states.get("sensor.nudge_reminders").attributes["place_options"]["Gym"] == {"delay": 5, "daily": True}
+    assert hass.states.get("sensor.nudge_reminders").attributes["place_options"]["Gym"] == {"delay": 5, "daily": True, "times": []}
     assert hass.states.get("sensor.nudge_reminders").attributes["reminders"][0]["zone"] == "Gym"
     await move(hass, "Gym")
     assert not lists(world)
