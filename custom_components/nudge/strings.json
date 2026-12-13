@@ -20,5 +20,39 @@
       "already_configured": "Nudge is already set up for this list and person.",
       "no_phone": "No phone with the Home Assistant Companion app was found. Install the app and log in first."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nudge settings",
+        "description": "How Nudge reminds you. Repeats keep going until you tap Done; set a repeat to 0 to be reminded just once.",
+        "data": {
+          "notify_service": "Phone to notify",
+          "already_there": "If you're already there when you add a reminder",
+          "repeat_low": "Repeat low priority every",
+          "repeat_normal": "Repeat normal reminders every",
+          "repeat_high": "Repeat important reminders every",
+          "repeat_urgent": "Repeat urgent reminders every",
+          "snooze_minutes": "Snooze button length"
+        },
+        "data_description": {
+          "notify_service": "The Home Assistant Companion app on that phone.",
+          "already_there": "For example, saying \"remind me to feed the cat when I get home\" while you're at home.",
+          "repeat_low": "Minutes. 0 means remind once.",
+          "repeat_normal": "Minutes. 0 means remind once.",
+          "repeat_high": "Minutes, for reminders with \"important\". 0 means remind once.",
+          "repeat_urgent": "Minutes, for reminders with \"urgent\". 0 means remind once.",
+          "snooze_minutes": "Minutes the snooze button on a notification waits before reminding again."
+        }
+      }
+    }
+  },
+  "selector": {
+    "already_there": {
+      "options": {
+        "now": "Remind me straight away",
+        "next": "Wait until I next arrive"
+      }
+    }
   }
 }

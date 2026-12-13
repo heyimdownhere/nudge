@@ -8,12 +8,19 @@ CONF_TODO = "todo_entity"
 CONF_PERSON = "person"
 CONF_NOTIFY = "notify_service"
 
+# Options (Settings > Devices & services > Nudge > Configure).
+CONF_ALREADY_THERE = "already_there"
+CONF_SNOOZE = "snooze_minutes"
+CONF_REPEAT = "repeat_{}"  # .format(priority), minutes, 0 = remind once
+DEFAULT_SNOOZE = 15
+
 ACTION_DONE = "NUDGE_DONE::"
 ACTION_SNOOZE = "NUDGE_SNOOZE::"
-SNOOZE = timedelta(minutes=15)
 TICK = timedelta(seconds=30)
 RESYNC = timedelta(minutes=2)
 
+# "repeat" is the default minutes between nags (None = once); users can
+# change it in the options.
 # Android keeps a channel's sound and vibration from the first notification
 # sent on it. Change one here? Rename the channel too, or Android ignores it.
 PRIORITY = {

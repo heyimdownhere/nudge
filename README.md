@@ -6,7 +6,7 @@ Say *"Hey Google, remind me to buy milk when I get home"*. Gemini saves it to Go
 
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.1, untested on a real Home Assistant.** The parser has unit tests; the engine is a first cut.
+> **Status: 0.2, untested on a real Home Assistant.** The parser and trigger logic have unit tests; the engine is a first cut.
 
 ## What you can say
 | You say | Nudge does |
@@ -21,15 +21,26 @@ Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhe
 
 Reminders without a place ("call mum at 6") are left to Google as usual.
 
+**Already there?** Say "remind me to feed the cat when I get home" while you're at home and Nudge reminds you straight away, since you're already where you need to be. Prefer it to wait until you next arrive? Change it in the settings below. "When I leave…" reminders always wait for you to leave.
+
 ## Priorities
-| Priority | Phone | Repeats until done |
+| Priority | Phone | Repeats until done (default) |
 |---|---|---|
 | Low | Quiet notification | No |
 | Normal (default) | One short buzz | Every 60 min |
 | High | Double buzz | Every 15 min |
 | Urgent | Rings like an alarm, even on silent; can't be swiped away | Every 5 min |
 
-Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a Wear OS watch too.
+Every notification has **✅ Done** and **⏰ 15 min** (snooze) buttons. They show on a Wear OS watch too.
+
+## Settings
+Settings → Devices & services → Nudge → **Configure**:
+- **Phone to notify**
+- **If you're already there when you add a reminder**: remind me straight away (default) or wait until I next arrive
+- **Repeat times** for each priority, in minutes (0 = remind once)
+- **Snooze button length** (default 15 min)
+
+Changes apply straight away, no restart. The task list and person are fixed; add Nudge again for another list or person.
 
 ## Install
 1. Needs: Home Assistant reachable from outside your home, the Companion app on your phone with location on, and the **Google Tasks** integration set up for the list Gemini uses (usually *My Tasks*).
@@ -39,5 +50,5 @@ Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a W
 
 ## Development
 ```sh
-python3 -m unittest discover tests   # parser tests, no Home Assistant needed
+python3 -m unittest discover tests   # parser, trigger and strings tests, no Home Assistant needed
 ```

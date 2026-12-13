@@ -18,5 +18,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine: NudgeEngine = hass.data[DOMAIN].pop(entry.entry_id)
-    engine.async_stop()
+    await engine.async_stop()
     return True

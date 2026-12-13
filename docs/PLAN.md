@@ -29,12 +29,18 @@ Fallbacks if Gemini changes behaviour: phrase as "add … to my tasks"; or use H
 - Others match any zone whose name or id contains the word or a synonym (work/office, gym, train/station). All train stations = one "train" place.
 - Unknown place → a notice asking for a zone; the reminder starts working once the zone exists.
 
+## Already there
+A new "when I get home" reminder (or one whose zone was just added) while the person is already in that zone fires **straight away** by default, titled "📍 At home": you're where the reminder is for, so waiting until the next arrival would mostly mean forgetting. Option: "Wait until I next arrive". "When I leave…" reminders always wait for an actual leave. Reminders already known (e.g. after a restart) aren't re-checked, so nothing fires twice.
+
+## Settings (options flow)
+Setup asks only for the task list, person and phone. Configure changes the phone, "already there", repeat minutes per priority (0 = once) and the snooze length. Read live, so no reload. The list and person identify the entry, so they stay fixed.
+
 ## Priorities
 Android notification channels (fixed once created, so changes need a new channel name):
-Low: quiet, no repeat · Normal: short buzz, 60 min · High: double buzz, 15 min · Urgent: `alarm_stream` (rings through silent/DND), sticky, 5 min.
+Low: quiet, no repeat · Normal: short buzz, 60 min · High: double buzz, 15 min · Urgent: `alarm_stream` (rings through silent/DND), sticky, 5 min. Repeat times are defaults; change them under Configure.
 
 ## Roadmap
-- **0.1** (now): parser, engine, config flow.
-- **0.2**: test on the real server; "already there" handling (say "when I get home" while home: fire now or next time?); options flow for repeat times.
+- **0.1**: parser, engine, config flow.
+- **0.2** (now): "already there" handling (fires straight away by default, option to wait) ✓; options flow for phone, repeat times and snooze ✓; still to do: test on the real server.
 - **0.3**: quick-add dashboard card (`milk @tesco !!`), a list of waiting reminders with their places.
-- **Later**: time windows ("only weekdays"), Bluetooth/Wi-Fi triggers (car connected), Assist intent as a second voice route, watch tile.
+- **Later**: time windows ("only weekdays"; also quiet hours so urgent repeats don't ring at night), Bluetooth/Wi-Fi triggers (car connected), Assist intent as a second voice route, watch tile.
