@@ -34,6 +34,8 @@ class NudgePanel extends HTMLElement {
     this._lastStates = null;
     this._todos = []; // open tasks in the list, from todo/item/list (plain to-dos are picked out in _data)
     this._todoOpen = false; // "Show all" pressed on the To-do section
+    // Two tabs: "reminders" (nag until done) and "todo" (place lists + plain to-dos).
+    this._tab = localStorage.getItem("nudge-tab") === "todo" ? "todo" : "reminders";
   }
 
   set narrow(v) {
@@ -449,13 +451,17 @@ class NudgePanel extends HTMLElement {
       <style>${STYLE}</style>
       <div class="toolbar">
         <span class="menu"></span>
-        <div class="brand"><span class="logo"><ha-icon icon="mdi:map-marker-radius"></ha-icon></span>Nudge</div>
+        <div class="brand"><span class="logo"><ha-icon icon="mdi:map-marker-radius"></ha-icon></span><span class="brand-name">Nudge</span></div>
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="reminders"><ha-icon icon="mdi:bell-outline"></ha-icon>Reminders<span class="tab-n"></span></button>
+          <button role="tab" data-tab="todo"><ha-icon icon="mdi:format-list-checks"></ha-icon>To-do<span class="tab-n"></span></button>
+        </div>
       </div>
       <main>
         <section class="stats"></section>
         <form class="add" autocomplete="off">
           <ha-icon icon="mdi:plus-circle-outline"></ha-icon>
-          <input type="text" enterkeyhint="done" placeholder="${esc(EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)])}" aria-label="New reminder">
+          <input type="text" enterkeyhint="done" placeholder="" aria-label="New reminder">
           <button type="submit">Add</button>
         </form>
         <div class="hint"></div>
@@ -469,12 +475,17 @@ class NudgePanel extends HTMLElement {
       root.querySelector(".menu").appendChild(this._menu);
     }
     this._input = root.querySelector("input");
+    this._example = EXAMPLES[Math.floor(Math.random() * EXAMPLES.length)];
     this._addBtn = root.querySelector(".add button");
     this._hintEl = root.querySelector(".hint");
     this._hint(this._defaultHint);
     root.querySelector("form").addEventListener("submit", (e) => {
       e.preventDefault();
       this._add();
+    });
+    root.querySelector(".tabs").addEventListener("click", (e) => {
+      const tab = e.target.closest("[data-tab]");
+      if (tab) this._showTab(tab.dataset.tab);
     });
     root.querySelector(".stats").addEventListener("click", (e) => {
       const tile = e.target.closest("[data-filter]");
@@ -509,25 +520,40 @@ class NudgePanel extends HTMLElement {
 
     const listCount = d.lists.length;
     const listPlaces = new Set(d.lists.map((i) => i.place)).size;
-    root.querySelector(".stats").innerHTML = `
-      ${stat(d.reminding.length, "Reminding now", "hot", "mdi:bell-ring", "hot", this._filter)}
-      ${stat(d.waiting.length + d.noZone.length, "Waiting", "", "mdi:map-marker-outline", "waiting", this._filter)}
-      ${stat(listCount, listPlaces ? `On ${listPlaces} list${listPlaces > 1 ? "s" : ""}` : "On lists", "cool", "mdi:cart-outline", "lists", this._filter)}
-      ${stat(d.plain.length, "To-do", "cool", "mdi:format-list-checks", "todo", this._filter)}`;
+    const reminderCount = d.reminding.length + d.waiting.length + d.noZone.length;
+    const todoCount = listCount + d.plain.length;
+    const onTodo = this._tab === "todo";
+    for (const btn of root.querySelectorAll("[data-tab]")) {
+      const on = btn.dataset.tab === this._tab;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-selected", on);
+      const n = btn.dataset.tab === "todo" ? todoCount : reminderCount;
+      const tag = btn.querySelector(".tab-n");
+      tag.textContent = n || "";
+      tag.classList.toggle("hot", btn.dataset.tab === "reminders" && d.reminding.length > 0);
+    }
+    this._input.placeholder = onTodo ? "Fix the squeaky door at home" : this._example;
+    root.querySelector(".stats").innerHTML = onTodo
+      ? `${stat(listCount, listPlaces ? `On ${listPlaces} place list${listPlaces > 1 ? "s" : ""}` : "On place lists", "cool", "mdi:map-marker-check-outline", "lists", this._filter)}
+         ${stat(d.plain.length, "To-do", "cool", "mdi:format-list-checks", "todo", this._filter)}`
+      : `${stat(d.reminding.length, "Reminding now", "hot", "mdi:bell-ring", "hot", this._filter)}
+         ${stat(d.waiting.length + d.noZone.length, "Waiting", "", "mdi:map-marker-outline", "waiting", this._filter)}`;
 
     const content = root.querySelector(".content");
     if (!d.found) {
       content.innerHTML = empty("mdi:map-marker-question", "Nudge isn't running", "Add the Nudge integration in Settings → Devices & services.");
       return;
     }
-    const total = d.reminding.length + d.noZone.length + d.waiting.length + d.lists.length + d.plain.length;
-    if (!total) {
-      content.innerHTML = empty("mdi:check-circle-outline", "All clear", "Nothing to nag you about. Add one above or ask Assist.");
+    if (!(onTodo ? todoCount : reminderCount)) {
+      content.innerHTML = onTodo
+        ? empty("mdi:check-circle-outline", "Nothing to do", "Add one above. “… at Costco” puts it on Costco's list.")
+        : empty("mdi:check-circle-outline", "All clear", "Nothing to nag you about. Add one above or ask Assist.");
       return;
     }
 
     // A tapped count tile shows only its group (tap it again for everything).
-    const show = (group) => !this._filter || this._filter === group;
+    const tabOf = { hot: "reminders", waiting: "reminders", lists: "todo", todo: "todo" };
+    const show = (group) => tabOf[group] === this._tab && (!this._filter || this._filter === group);
     const shown = { hot: d.reminding.length, waiting: d.waiting.length + d.noZone.length, lists: d.lists.length, todo: d.plain.length };
     if (this._filter && !shown[this._filter]) {
       const what = { hot: "Nothing is reminding you right now.", waiting: "No reminders waiting.", lists: "Your place lists are empty.", todo: "Nothing left to do." };
@@ -558,16 +584,30 @@ class NudgePanel extends HTMLElement {
     content.innerHTML = html;
   }
 
+  _showTab(tab) {
+    if (tab === this._tab) return;
+    this._tab = tab;
+    this._filter = null; // a count box belongs to one tab
+    localStorage.setItem("nudge-tab", tab);
+    this._render();
+  }
+
   // "Pick on map" on the phone's "Where is X?" notification opens /nudge/pick/<uid> (0.6.1-0.6.6
   // used /nudge?pick=<uid>, still understood): open the map for it straight away, then go back
   // to plain /nudge so a reload doesn't reopen it. Already answered: just show the screen.
   _checkPickLink() {
     if (!this._hass || this.shadowRoot.querySelector(".sheet")) return;
     const loc = window.location;
+    if (/\/todo\/?$/.test(loc.pathname)) {
+      // "Open" on a place list notification: the To-do tab
+      history.replaceState(history.state, "", loc.pathname.replace(/\/todo\/?$/, ""));
+      return void this._showTab("todo");
+    }
     const m = loc.pathname.match(/\/pick\/([^/?#]+)/);
     const uid = m ? decodeURIComponent(m[1]) : new URLSearchParams(loc.search).get("pick");
     if (!uid) return;
     history.replaceState(history.state, "", loc.pathname.replace(/\/pick\/.*/, ""));
+    this._showTab("reminders");
     if (this._data().noZone.some((r) => r.uid === uid)) this._openMap(uid);
   }
 
@@ -1016,6 +1056,19 @@ ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
   border-bottom: 1px solid var(--app-header-border-bottom, var(--line));
 }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 500; }
+.tabs { margin-left: auto; display: flex; gap: 4px; padding: 3px; border-radius: 999px; background: rgba(127,127,127,.14); }
+.tabs button {
+  display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 999px; padding: 7px 12px; cursor: pointer;
+  background: none; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+.tabs button ha-icon { --mdc-icon-size: 17px; }
+.tabs button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+.tabs button.on ha-icon { color: var(--nudge-green); }
+.tab-n { font-size: 12px; color: var(--muted); }
+.tab-n:empty { display: none; }
+.tab-n.hot { color: #fff; background: var(--nudge-red); border-radius: 999px; padding: 0 6px; }
+@media (max-width: 420px) { .brand-name { display: none; } .tabs button { padding: 7px 10px; } }
+@media (max-width: 350px) { .tabs button ha-icon { display: none; } }
 .logo {
   width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
   background: radial-gradient(circle at 50% 40%, rgba(47,211,107,.28), rgba(47,211,107,.06)); color: var(--nudge-green);
@@ -1023,7 +1076,7 @@ ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
 .logo ha-icon { --mdc-icon-size: 20px; }
 main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
 
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .stat {
   font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
   transition: border-color .15s, box-shadow .15s, transform .1s;

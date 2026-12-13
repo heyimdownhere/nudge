@@ -116,7 +116,7 @@
     },
     "move_to_place": {
       "name": "Move to a zone",
-      "description": "Puts a task on a zone's to-do list by renaming it \"<task> at <zone>\" in the task list. Without a zone it becomes a plain task again.",
+      "description": "Puts a task on a zone's to-do list by renaming it in the task list (\"Fix the door\" becomes \"Fix the door at Home\"). Without a zone it becomes a plain task again.",
       "fields": {
         "uid": {
           "name": "Task id",

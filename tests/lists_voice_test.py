@@ -52,7 +52,7 @@ async def test_list_shows_on_every_arrival_until_checked_off(hass, world):
     assert n["title"] == "📋 At Gym: 2 to-dos"
     assert n["message"] == "• Batteries\n• Get towels"
     assert [a["title"] for a in n["data"]["actions"]] == ["✅ All done", "⏰ 1 h", "📋 Open"]
-    assert n["data"]["actions"][2] == {"action": "URI", "title": "📋 Open", "uri": "/nudge"}
+    assert n["data"]["actions"][2] == {"action": "URI", "title": "📋 Open", "uri": "/nudge/todo"}
     await move(hass, "not_home")
     assert "nudge-list-Gym" in world.cleared  # leaving clears it
     # Ticked off one in Google Tasks: next arrival shows only what's left.

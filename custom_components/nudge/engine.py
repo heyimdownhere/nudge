@@ -587,7 +587,7 @@ class NudgeEngine:
                     "actions": [
                         {"action": f"{ACTION_LIST_DONE}{zone_name}", "title": "✅ All done"},
                         {"action": f"{ACTION_LIST_LATER}{zone_name}", "title": f"⏰ {LIST_LATER_MINUTES // 60} h"},
-                        {"action": "URI", "title": "📋 Open", "uri": f"/{PANEL_URL}"},
+                        {"action": "URI", "title": "📋 Open", "uri": f"/{PANEL_URL}/todo"},  # the To-do tab
                     ],
                 },
             }
