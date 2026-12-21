@@ -158,6 +158,8 @@ Developer tools → Actions → `conversation.process`) with *what's on my Costc
 | Reminder shows "no zone" | No zone matches the place | Answer the "📍 Where is …?" notification, or add a zone with that word in its name |
 | Gemini says it can't do location reminders | Gemini doesn't know about Nudge | Ignore it; check the task was saved |
 | A plain task became a reminder, or the other way round | Unusual wording | Rename the task in Google Tasks; with a Claude key, check the log |
+| A popup stays after ✅ Done | The phone missed the message that removes it | Tap Done again: since 0.10 Nudge takes it off again |
+| A task isn't in its project | The name was heard as something else | Nudge screen → Projects → tap the project → add what it was heard as |
 | "Use it" or "I'm here now" does nothing | Before 0.5.2: Home Assistant 2026.12 moved its zone list | Update Nudge; a failure now also shows as a ⚠️ Nudge notification and in the log |
 
 **Logs:** problems also appear as warnings in Home Assistant's log (Settings → System → Logs, search "nudge"). Settings → Devices & services → Nudge → ⋮ → **Download diagnostics** has the

@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .engine import NudgeEngine
+from .labels import CATEGORY, PROJECT
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
@@ -80,7 +81,10 @@ class NudgeRemindersSensor(SensorEntity):
             "reminders": items,
             "todo_entity": self._engine.todo,
             "todo_lists": self._engine.lists,  # every list read (the screen loads plain to-dos from these)
-            "categories": {"names": self._engine.categories.names, "items": self._engine.categories.items},
+            # what the Nudge screen offers and shows: name -> what else it's called; uid -> its labels
+            "projects": self._engine.labels[PROJECT].also_called(),
+            "categories": self._engine.labels[CATEGORY].also_called(),
+            "task_labels": self._engine.task_labels(),
             "snooze_minutes": int(self._engine.snooze.total_seconds() // 60),
             "zone_radius_m": self._engine.zone_radius,
             "place_options": self._engine.place_options(),  # zone -> {"delay": min, "daily": bool, "times": ["HH:MM"]}

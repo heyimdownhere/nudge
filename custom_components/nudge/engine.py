@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from urllib.parse import quote
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
@@ -22,6 +24,7 @@ from .const import (
     ACTION_ZONE_USE,
     ALREADY_THERE_NEXT,
     ALREADY_THERE_NOW,
+    COMPLETE_RETRIES,
     CONF_ALREADY_THERE,
     CONF_AUTO_ZONES,
     CONF_CLAUDE_CAP,
@@ -48,16 +51,18 @@ from .const import (
     MIN_REFRESH_SECONDS,
     PRIORITY,
     PANEL_URL,
+    RECLEAR_AFTER,
     RESYNC,
     TICK,
     conf_repeat,
 )
 from . import places
-from .categories import Categories
 from .claude import ClaudeFallback
+from .label_match import LabelMatch, find_label, match_label
+from .labels import CATEGORY, DEFAULT_CATEGORIES, PROJECT, Labels
 from .place_options import PlaceOptions
 from .problems import Problems
-from .parser import ListItem, match_zones, parse, parse_list_item
+from .parser import ListItem, Parsed, match_zones, parse, parse_list_item
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,6 +77,20 @@ FIRING = "firing"  # triggered; nagging until done
 def _place_name(place: str) -> str:
     """\"mom's house\" -> \"Mom's House\" (title() would give \"Mom'S House\")."""
     return " ".join(w[:1].upper() + w[1:] for w in place.split())
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What a task's title says."""
+
+    title: str  # the title the place rules read (without a label said after the place)
+    reminder: Parsed | None  # "... when I get to X"
+    list_item: ListItem | None  # "... at X"
+    label: LabelMatch | None  # "... in moonbase"
+
+    def full_text(self, text: str) -> str:
+        """text with the label back on, if it was said after the place ("X at home in moonbase")."""
+        return f"{text} {self.label.said}" if self.label and self.label.said not in text else text
 
 
 class NudgeEngine:
@@ -101,7 +120,14 @@ class NudgeEngine:
         self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
         self._list_shown: dict[str, set[str]] = {}  # zone name -> list items in its notification
         self.place_opts = PlaceOptions(hass, entry.entry_id)  # when each zone's list shows
-        self.categories = Categories(hass, entry.entry_id)  # "Errands", "Chores", ... per task
+        # Projects come first: a name that is both means the project.
+        self.labels: dict[str, Labels] = {
+            PROJECT: Labels(hass, entry.entry_id, "projects"),
+            CATEGORY: Labels(hass, entry.entry_id, "categories", DEFAULT_CATEGORIES),
+        }
+        self.said_labels: dict[str, LabelMatch] = {}  # task uid -> the label its title names
+        self._finishing: set[str] = set()  # being ticked off in their list right now
+        self._cleared_at: dict[str, datetime] = {}  # notification tag -> last taken off the phone
         self._asking_where: dict[str, str] = {}
         self._making_zone: set[str] = set()  # places whose zone is being created right now  # place -> uid whose notification asks about it
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
@@ -123,7 +149,8 @@ class NudgeEngine:
         self.reminders = (await self._store.async_load()) or {}
         await self.claude.async_load()
         await self.place_opts.async_load()
-        await self.categories.async_load()
+        for labels in self.labels.values():
+            await labels.async_load()
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
@@ -160,7 +187,8 @@ class NudgeEngine:
         await self._store.async_save(self.reminders)
         await self.claude.async_flush()
         await self.place_opts.async_flush()
-        await self.categories.async_flush()
+        for labels in self.labels.values():
+            await labels.async_flush()
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
@@ -220,6 +248,29 @@ class NudgeEngine:
         self.problems.resolved(key, f"The task list {entity_id} can be read again.")
         return (resp or {}).get(entity_id, {}).get("items", [])
 
+    def read_title(self, summary: str) -> Reading:
+        """Read a title: the project or category it names, and the place part."""
+        label = match_label(summary, self._label_names())
+        # "Fix it at home in moonbase": the place rules get "Fix it at home". But the end of
+        # "Fix it when I get to Nudge" is a place, even with a project of that name.
+        if label and (parse(summary) is None or parse(label.text) is not None):
+            title = label.text
+        else:
+            title, label = summary, None
+        reminder = parse(title)
+        item = parse_list_item(title) if reminder is None else None
+        if label is None and (reminder or item):  # "Fix it in moonbase when I get home"
+            label = match_label((reminder or item).text, self._label_names())
+        return Reading(title, reminder, item, label)
+
+    def _label_names(self) -> dict[str, dict[str, list[str]]]:
+        return {kind: labels.spoken_names() for kind, labels in self.labels.items()}
+
+    def find_label(self, said: str) -> tuple[str, str] | None:
+        """(kind, name) of the project or category meant by a spoken name; None if there's none."""
+        found = find_label(said, self._label_names())
+        return found[:2] if found else None
+
     async def async_sync(self) -> None:
         """Pick up new location tasks; follow renames; drop ones completed elsewhere.
 
@@ -230,25 +281,36 @@ class NudgeEngine:
         self._update_lists()
         zones = self._zones()
         found: list[tuple[str, dict[str, Any]]] = []  # (list, item)
+        open_uids: set[str] = set()
         unreadable: set[str] = set()
         for lst in self.lists:
             items = await self._read_list(lst)
             if items is None:
                 unreadable.add(lst)
             else:
-                found += [(lst, item) for item in items]
+                open_uids |= {item["uid"] for item in items}
+                # One being ticked off right now still reads as open: don't pick it up again.
+                found += [(lst, item) for item in items if item["uid"] not in self._finishing]
         if self.todo in unreadable:
             return  # the main list decides what's done: wait till it's back
-        open_uids = {item["uid"] for _, item in found}
         list_zones = {lst: self.list_zone(lst) for lst in self.lists if lst != self.todo}
         ask_claude: list[tuple[str, str]] = []
+        said_labels: dict[str, LabelMatch] = {}
 
         for lst, item in found:
             uid, summary = item["uid"], item.get("summary", "")
             known = self.reminders.get(uid)
             zone_id = list_zones.get(lst)
-            if known is not None and known.get("summary", summary) == summary and known.get("list", self.todo) == lst:
-                if known.get("kind") != "list" and parse(summary) is None:
+            reading = self.read_title(summary)
+            if reading.label:
+                said_labels[uid] = reading.label
+            if (
+                known is not None
+                and known.get("summary", summary) == summary
+                and known.get("title", reading.title) == reading.title  # a label added since can change it
+                and known.get("list", self.todo) == lst
+            ):
+                if known.get("kind") != "list" and reading.reminder is None:
                     # Came from Claude: follow its current answer (re-asked after a prompt change).
                     answered, again = self.claude.lookup(uid, summary)
                     if not answered:
@@ -266,13 +328,12 @@ class NudgeEngine:
                 continue
             # New, or renamed: (re)parse the title. Rules first; if they can't read it,
             # an earlier Claude answer, else ask Claude (logged).
-            parsed = parse(summary)
-            item = parse_list_item(summary) if parsed is None else None
+            parsed, item = reading.reminder, reading.list_item
             if item is None and parsed is None and zone_id:
                 # Any task on the "Home" list is a Home to-do: exactly that zone
                 # (match_zones("work") would also take "Mike's Work").
                 place = "home" if zone_id == "zone.home" else zones[zone_id].lower()
-                text = summary.strip()
+                text = reading.title.strip()
                 item = ListItem(text=text[:1].upper() + text[1:], place=place)
             if item is not None:  # "Batteries at Costco": on Costco's list
                 if known is not None and known.get("kind") != "list":
@@ -282,7 +343,8 @@ class NudgeEngine:
                     "kind": "list",
                     "list": lst,
                     "summary": summary,
-                    "text": item.text,
+                    "title": reading.title,
+                    "text": reading.full_text(item.text),
                     "place": item.place,
                     "event": "arrive",
                     "priority": "normal",
@@ -296,7 +358,7 @@ class NudgeEngine:
                 if not self.reminders[uid]["zones"] and (known is None or known["place"] != item.place):
                     self.hass.async_create_task(self._ask_where(uid))
                 continue
-            if parsed is None:
+            if parsed is None and reading.label is None:  # (a task for a project is understood)
                 answered, parsed = self.claude.lookup(uid, summary)
                 if not answered and self.claude.rule_miss(uid, summary):
                     ask_claude.append((uid, summary))
@@ -307,12 +369,15 @@ class NudgeEngine:
                 continue  # not a location reminder: Google handles it
             if known is not None and known["state"] == FIRING:
                 # Already nagging: keep going, just show the new text and priority.
-                known.update(summary=summary, text=parsed.text, priority=parsed.priority)
+                known.update(
+                    summary=summary, title=reading.title, text=reading.full_text(parsed.text), priority=parsed.priority
+                )
                 continue
             rem = {
                 "list": lst,
                 "summary": summary,
-                "text": parsed.text,
+                "title": reading.title,
+                "text": reading.full_text(parsed.text),
                 "place": parsed.place,
                 "event": parsed.event,
                 "priority": parsed.priority,
@@ -332,8 +397,10 @@ class NudgeEngine:
         for uid in [u for u, r in self.reminders.items() if u not in open_uids and r.get("list", self.todo) not in unreadable]:
             await self._clear(uid)
             del self.reminders[uid]
+        self.said_labels = said_labels
         if not unreadable:
-            self.categories.forget(open_uids)
+            for labels in self.labels.values():
+                labels.forget(open_uids)
         # A "Where is X?" question whose place has a zone now (answered, or a zone added by
         # hand): take it off the phone. Sent again here (the sync right after the zone is made, or the first one after a
         # restart), so a clear that never reached the phone (seen 2026-12-12) gets a second try.
@@ -341,7 +408,7 @@ class NudgeEngine:
             if rem["zones"] and "suggestion" in rem:
                 del rem["suggestion"]
                 self._asking_where.pop(rem["place"], None)
-                await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
+                await self.async_clear_tag(f"nudge-zone-{uid}")
         self.claude.forget(open_uids)
         self._save()
         await self._refresh_shown_lists()
@@ -463,6 +530,7 @@ class NudgeEngine:
         """Remind again after the snooze time (and take it off the phone till then). False if unknown."""
         rem = self.reminders.get(uid)
         if not rem:
+            await self._reclear(f"nudge-{uid}")
             return False
         rem["state"] = FIRING
         rem["next_at"] = (dt_util.utcnow() + self.snooze).isoformat()
@@ -473,18 +541,54 @@ class NudgeEngine:
     async def async_done(self, uid: str) -> bool:
         """Tick a reminder off here, on the phone and in its task list. False if unknown."""
         if uid not in self.reminders:
+            await self._reclear(f"nudge-{uid}")
             return False
-        await self._clear(uid)
-        lst = self.reminders.pop(uid).get("list", self.todo)
+        rem = self.reminders.pop(uid)
+        self._finishing.add(uid)
         self._save()
-        await self.hass.services.async_call(
-            "todo",
-            "update_item",
-            {"item": uid, "status": "completed"},
-            target={"entity_id": lst},
-            blocking=False,
-        )
+        await self._clear(uid)
+        await self._complete({uid: rem})
         return True
+
+    async def _complete(self, rems: dict[str, dict[str, Any]]) -> None:
+        """Tick tasks off in their lists, one at a time, trying again if a list doesn't answer.
+
+        They are out of self.reminders already. One that keeps failing goes back in, and the
+        phone says so.
+        """
+        self._finishing.update(rems)
+        failed: dict[str, dict[str, Any]] = {}
+        try:
+            for uid, rem in rems.items():
+                if await self._complete_one(uid, rem.get("list", self.todo)):
+                    _LOGGER.info("Ticked off %r", rem["text"])
+                else:
+                    failed[uid] = rem
+                self._finishing.discard(uid)
+        finally:
+            self._finishing.difference_update(rems)
+        if failed:
+            self.reminders.update(failed)
+            self._save()
+            tasks = ", ".join(f"\u201c{rem['text']}\u201d" for rem in failed.values())
+            self.problems.report(
+                "complete", f"Couldn't tick off {tasks} in your task list, so it's still open. Try again in a minute.", notify=True
+            )
+        else:
+            self.problems.resolved("complete")
+
+    async def _complete_one(self, uid: str, lst: str) -> bool:
+        for wait in COMPLETE_RETRIES:
+            await asyncio.sleep(wait)
+            try:
+                await self.hass.services.async_call(
+                    "todo", "update_item", {"item": uid, "status": "completed"}, target={"entity_id": lst}, blocking=True
+                )
+            except Exception as err:  # Google offline, timed out, ...
+                _LOGGER.info("Ticking off %s in %s failed: %s", uid, lst, err or type(err).__name__)
+            else:
+                return True
+        return False
 
     async def async_find_task(self, uid: str) -> tuple[str, str] | None:
         """(title, list) of an open task in any of the lists read; None if it isn't there."""
@@ -528,14 +632,57 @@ class NudgeEngine:
         await self.async_sync()
         return new
 
-    async def async_set_category(self, uid: str, name: str | None) -> str | None:
-        """Put a task in a category ("" or None: none). ValueError if the task isn't open."""
+    async def async_pick_label(self, kind: str, uid: str, name: str | None) -> str | None:
+        """Put a task in a project or category ("" or None: none). ValueError if it isn't open."""
         if uid not in self.reminders and await self.async_find_task(uid) is None:
             raise ValueError(f"No open task with id {uid}")
-        result = self.categories.set(uid, name)
-        _LOGGER.info("Task %s: category %s", uid, result or "none")
+        result = self.labels[kind].pick(uid, name)
+        _LOGGER.info("Task %s: %s %s", uid, kind, result or "none")
         self._save()  # the screen shows it
         return result
+
+    async def async_save_label(self, kind: str, name: str, aliases: list[str] | None) -> None:
+        """Add a project or category, or change what else it's called; then re-read the titles."""
+        label = self.labels[kind].save_label(name, aliases)
+        also = self.labels[kind].aliases.get(label)
+        _LOGGER.info("Saved %s %r, also called: %s", kind, label, ", ".join(also) if also else "nothing else")
+        await self.async_sync()
+
+    async def async_delete_label(self, kind: str, name: str) -> None:
+        """Remove a project or category. Its tasks stay, without the label."""
+        label = self.labels[kind].delete_label(name)
+        _LOGGER.info("Deleted %s %r", kind, label)
+        await self.async_sync()
+
+    def task_labels(self) -> dict[str, dict[str, str]]:
+        """uid -> {"project", "category", "text"} for the tasks that have any (text: without the label)."""
+        result: dict[str, dict[str, str]] = {}
+        for uid in dict.fromkeys([*self.said_labels, *(u for labels in self.labels.values() for u in labels.items)]):
+            said = self.said_labels.get(uid)
+            row = {
+                kind: name
+                for kind, labels in self.labels.items()
+                if (name := labels.of(uid, said.name if said and said.kind == kind else None))
+            }
+            if said and row.get(said.kind) == said.name:
+                rem = self.reminders.get(uid)
+                row["text"] = rem["text"].replace(f" {said.said}", "") if rem else said.text
+            if row:
+                result[uid] = row
+        return result
+
+    async def async_label_tasks(self, name: str) -> list[str]:
+        """The open tasks in a project or category, without the label (read out by voice)."""
+        rows = {uid: row for uid, row in self.task_labels().items() if name in (row.get(PROJECT), row.get(CATEGORY))}
+        texts: list[str] = []
+        for uid, row in rows.items():
+            if "text" in row:
+                texts.append(row["text"])
+            elif uid in self.reminders:
+                texts.append(self.reminders[uid]["text"])
+            elif found := await self.async_find_task(uid):
+                texts.append(found[0])
+        return texts
 
     # -- notifications ---------------------------------------------------
 
@@ -560,6 +707,7 @@ class NudgeEngine:
             "ttl": 0,
             "priority": "high",
             "notification_icon": "mdi:map-marker-alert",
+            **self._opens(f"item/{quote(uid, safe='')}"),
             "actions": [
                 {"action": f"{ACTION_DONE}{uid}", "title": "✅ Done"},
                 {"action": f"{ACTION_SNOOZE}{uid}", "title": f"⏰ {snooze_min} min"},
@@ -683,6 +831,7 @@ class NudgeEngine:
         self._list_shown[zone_name] = set(items)
         place = "Home" if zone_name == "home" else zone_name
         texts = [r["text"] for r in items.values()]
+        opens = self._opens(f"list/{quote(zone_name, safe='')}")
         await self._notify(
             {
                 "title": f"📋 At {place}: {len(texts)} to-do{'s' if len(texts) > 1 else ''}",
@@ -692,10 +841,11 @@ class NudgeEngine:
                     "channel": PRIORITY["normal"]["channel"],
                     "alert_once": silent,
                     "notification_icon": "mdi:format-list-checks",
+                    **opens,
                     "actions": [
-                        {"action": f"{ACTION_LIST_DONE}{zone_name}", "title": "✅ All done"},
+                        {"action": f"{ACTION_LIST_DONE}{zone_name}", "title": "✅ All done" if len(texts) > 1 else "✅ Done"},
                         {"action": f"{ACTION_LIST_LATER}{zone_name}", "title": f"⏰ {LIST_LATER_MINUTES // 60} h"},
-                        {"action": "URI", "title": "📋 Open", "uri": f"/{PANEL_URL}/todo"},  # the To-do tab
+                        {"action": "URI", "title": "📋 Open", "uri": opens["clickAction"]},
                     ],
                 },
             }
@@ -703,7 +853,7 @@ class NudgeEngine:
 
     async def _clear_list(self, zone_name: str) -> None:
         self._list_shown.pop(zone_name, None)
-        await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-list-{zone_name}"}})
+        await self.async_clear_tag(f"nudge-list-{zone_name}")
 
     async def _refresh_shown_lists(self) -> None:
         """Items ticked off in Google Tasks drop off the notification on the phone."""
@@ -717,14 +867,15 @@ class NudgeEngine:
     async def async_list_done(self, zone_name: str) -> None:
         """All done: tick off everything on that place's list."""
         items = self._list_items(zone_name)
+        if not items:
+            await self._reclear(f"nudge-list-{zone_name}")
+            return
         for uid in items:
             del self.reminders[uid]
-        await self._clear_list(zone_name)
+        self._finishing.update(items)
         self._save()
-        for uid, rem in items.items():
-            await self.hass.services.async_call(
-                "todo", "update_item", {"item": uid, "status": "completed"}, target={"entity_id": rem.get("list", self.todo)}, blocking=False
-            )
+        await self._clear_list(zone_name)
+        await self._complete(items)
 
     # -- auto zones ------------------------------------------------------
 
@@ -843,7 +994,7 @@ class NudgeEngine:
             return
         place = rem["place"]
         if rem["zones"]:  # answered already (other button, or a zone added meanwhile)
-            await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
+            await self.async_clear_tag(f"nudge-zone-{uid}")
             return
         # One tap arrives several times (8 events per tap seen on a real phone), and
         # both buttons may be tapped: only the first makes the zone.
@@ -870,7 +1021,7 @@ class NudgeEngine:
         self.claude.record(event="zone_created", place=place, zone=name, how=how, latitude=round(lat, 5), longitude=round(lon, 5))
         _LOGGER.info("Created zone %r for %r (%s)", name, place, how)
         self._asking_where.pop(place, None)
-        await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-zone-{uid}"}})
+        await self.async_clear_tag(f"nudge-zone-{uid}")
         for _ in range(50):  # the zone entity appears a moment after it is created
             if any(s.name == name for s in self.hass.states.async_all("zone")):
                 break
@@ -892,8 +1043,29 @@ class NudgeEngine:
             }
         )
 
+    @staticmethod
+    def _opens(path: str) -> dict[str, str]:
+        """What a tap on a notification opens in the app: a path on the Nudge screen (iOS: url)."""
+        target = f"/{PANEL_URL}/{path}"
+        return {"clickAction": target, "url": target}
+
     async def _clear(self, uid: str) -> None:
-        await self._notify({"message": "clear_notification", "data": {"tag": f"nudge-{uid}"}})
+        await self.async_clear_tag(f"nudge-{uid}")
+
+    async def async_clear_tag(self, tag: str) -> None:
+        """Take a notification off the phone, right away even if the phone is asleep."""
+        now = dt_util.utcnow()
+        self._cleared_at = {t: at for t, at in self._cleared_at.items() if now - at < RECLEAR_AFTER}
+        self._cleared_at[tag] = now
+        await self._notify({"message": "clear_notification", "data": {"tag": tag, "ttl": 0, "priority": "high"}})
+
+    async def _reclear(self, tag: str) -> None:
+        """A button was tapped on a popup that should be gone: the clear never reached the phone
+        (2026-12-19: Done tapped 8 times in 75 minutes on a task the first tap had finished)."""
+        at = self._cleared_at.get(tag)
+        if at is None or dt_util.utcnow() - at >= RECLEAR_AFTER:
+            _LOGGER.info("Button tapped on %s, which is already done: taking it off the phone again", tag)
+            await self.async_clear_tag(tag)
 
     async def _notify(self, payload: dict[str, Any], report: bool = True) -> None:
         try:

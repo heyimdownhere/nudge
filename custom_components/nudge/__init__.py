@@ -16,6 +16,7 @@ from homeassistant.loader import async_get_integration
 from . import assist, panel
 from .const import DOMAIN
 from .engine import NudgeEngine
+from .labels import CATEGORY, PROJECT
 from .place_options import MAX_DELAY, MAX_TIMES
 
 _LOGGER = logging.getLogger(__name__)
@@ -26,8 +27,12 @@ SERVICE_SCHEMA = vol.Schema({vol.Required("uid"): cv.string})
 PLACE_SCHEMA = SERVICE_SCHEMA.extend({vol.Required("latitude"): cv.latitude, vol.Required("longitude"): cv.longitude})
 # zone = the zone's name ("Costco", "home"); empty = no place (a plain task again)
 MOVE_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional("zone"): vol.Any(None, cv.string)})
-# category = a name ("Errands"; a new one is added to the choices); empty = none
-CATEGORY_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional("category"): vol.Any(None, cv.string)})
+# category / project = a name ("Errands"; a new one is added to the choices); empty = none
+CATEGORY_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional(CATEGORY): vol.Any(None, cv.string)})
+PROJECT_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional(PROJECT): vol.Any(None, cv.string)})
+LABEL_SCHEMA = vol.Schema({vol.Required("kind"): vol.In([PROJECT, CATEGORY]), vol.Required("name"): cv.string})
+# aliases = what else it's called when spoken; left out: unchanged, []: nothing else
+SAVE_LABEL_SCHEMA = LABEL_SCHEMA.extend({vol.Optional("aliases"): vol.All(cv.ensure_list, [cv.string])})
 PLACE_OPTIONS_SCHEMA = vol.Schema(
     {
         vol.Required("zone"): cv.string,
@@ -80,13 +85,33 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 return
         raise ServiceValidationError(f"No open task with id {uid} (already done?)")
 
-    async def set_category(call: ServiceCall) -> None:
+    async def pick_label(kind: str, call: ServiceCall) -> None:
         uid = call.data["uid"]
         for engine in engines():
             if uid in engine.reminders or await engine.async_find_task(uid) is not None:
-                await engine.async_set_category(uid, call.data.get("category"))
+                await engine.async_pick_label(kind, uid, call.data.get(kind))
                 return
         raise ServiceValidationError(f"No open task with id {uid} (already done?)")
+
+    async def set_category(call: ServiceCall) -> None:
+        await pick_label(CATEGORY, call)
+
+    async def set_project(call: ServiceCall) -> None:
+        await pick_label(PROJECT, call)
+
+    async def save_label(call: ServiceCall) -> None:
+        for engine in engines():
+            try:
+                await engine.async_save_label(call.data["kind"], call.data["name"], call.data.get("aliases"))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def delete_label(call: ServiceCall) -> None:
+        for engine in engines():
+            try:
+                await engine.async_delete_label(call.data["kind"], call.data["name"])
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
 
     async def set_place_options(call: ServiceCall) -> None:
         for engine in engines():
@@ -104,6 +129,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.services.async_register(DOMAIN, "move_to_place", move_to_place, MOVE_SCHEMA)
     hass.services.async_register(DOMAIN, "set_place_options", set_place_options, PLACE_OPTIONS_SCHEMA)
     hass.services.async_register(DOMAIN, "set_category", set_category, CATEGORY_SCHEMA)
+    hass.services.async_register(DOMAIN, "set_project", set_project, PROJECT_SCHEMA)
+    hass.services.async_register(DOMAIN, "save_label", save_label, SAVE_LABEL_SCHEMA)
+    hass.services.async_register(DOMAIN, "delete_label", delete_label, LABEL_SCHEMA)
     return True
 
 

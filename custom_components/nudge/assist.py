@@ -7,6 +7,8 @@ speaker:
   "Add batteries to my Costco list"      -> task "Batteries at Costco" (a place to-do)
   "Remind me to call Mike when I get to work" -> task "Call Mike when I get to work"
   "What's on my Costco list?"            -> reads out what's still open there
+  "Remind me to add a boss in moonbase" -> task "Add a boss in moonbase" (a project)
+  "Add a boss to my moonbase list"      -> the same; "what's on my moonbase list?" reads it
 
 Everything still goes into the Google Tasks list Nudge watches, so it shows up in
 the Tasks app and the rest of Nudge (zones, "Where is ...?", ticking off) works as
@@ -22,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
-from .parser import canonical_place, parse, parse_list_item
+from .parser import canonical_place, match_zones
 
 if TYPE_CHECKING:
     from .engine import NudgeEngine
@@ -34,12 +36,14 @@ ADD = [
     "add {item} to [my|the] {place} shopping list",
     "put {item} on [my|the] {place} list",
     "put {item} on [my|the] {place} shopping list",
+    "add {item} to [my|the] {place} project",
 ]
 REMIND = ["remind me to {task}", "nudge me to {task}"]
 READ = [
     "what's on [my|the] {place} list",
     "what is on [my|the] {place} list",
     "read [me] [my|the] {place} list",
+    "what's in [my|the] {place} project",
     "what do I need [to get|to do] at {place}",
 ]
 
@@ -70,28 +74,39 @@ class NudgeAssist:
         )
         self.hass.async_create_task(self.engine.async_refresh())
 
+    def _label(self, said: str) -> str | None:
+        """The project or category a list name means, unless there's a zone of that name."""
+        if match_zones(canonical_place(said), self.engine._zones()):
+            return None
+        found = self.engine.find_label(said)
+        return found[1] if found else None
+
     async def on_add(self, user_input: Any, result: Any) -> str:
         item = _cap(_slot(result, "item"))
         place = _slot(result, "place").strip().rstrip(".!?")
         if not item or not place:
             return "Sorry, I didn't catch that. Try: add batteries to my Costco list."
-        title = f"{item} at {_say_place(place)}"
+        label = self._label(place)
+        title = f"{item} in {label}" if label else f"{item} at {_say_place(place)}"
         await self._add_task(title)
         self.engine.claude.record(event="voice", said=getattr(user_input, "text", ""), added=title)
-        return f"Added {item[:1].lower() + item[1:]} to your {_say_place(place)} list."
+        return f"Added {item[:1].lower() + item[1:]} to your {label or _say_place(place)} list."
 
     async def on_remind(self, user_input: Any, result: Any) -> str | None:
         task = _cap(_slot(result, "task"))
-        reminder = parse(task)
-        if reminder is None and parse_list_item(task) is None:
+        reading = self.engine.read_title(task)
+        reminder, item = reading.reminder, reading.list_item
+        if reminder is None and item is None and reading.label is None:
             return (
-                "I didn't hear a place. Try: remind me to buy milk when I get home, "
+                "I didn't hear a place or a project. Try: remind me to buy milk when I get home, "
                 "or add milk to my Costco list."
             )
         await self._add_task(task)
         self.engine.claude.record(event="voice", said=getattr(user_input, "text", ""), added=task)
         if reminder is None:  # "remind me to get batteries at Costco": a list item
-            item = parse_list_item(task)
+            if item is None:  # "remind me to add a boss in moonbase": a project
+                text = reading.label.text
+                return f"OK, in {reading.label.name}: {text[:1].lower() + text[1:]}."
             return f"Added {item.text[:1].lower() + item.text[1:]} to your {_say_place(item.place)} list."
         what = reminder.text[:1].lower() + reminder.text[1:]
         where = "get home" if reminder.place == "home" else f"get to {_say_place(reminder.place)}"
@@ -100,7 +115,13 @@ class NudgeAssist:
         return f"OK, I'll remind you to {what} when you {where}."
 
     async def on_read(self, user_input: Any, result: Any) -> str:
-        place = canonical_place(_slot(result, "place"))
+        said = _slot(result, "place")
+        if label := self._label(said):
+            tasks = await self.engine.async_label_tasks(label)
+            if not tasks:
+                return f"Nothing open in {label}."
+            return f"In {label}: {_join([t[:1].lower() + t[1:] for t in tasks])}."
+        place = canonical_place(said)
         items = [r["text"] for r in self.engine.reminders.values() if r.get("kind") == "list" and r["place"] == place]
         name = "home" if place == "home" else _say_place(place)
         if not items:

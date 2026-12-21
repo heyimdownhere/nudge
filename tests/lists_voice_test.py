@@ -52,7 +52,8 @@ async def test_list_shows_on_every_arrival_until_checked_off(hass, world):
     assert n["title"] == "📋 At Gym: 2 to-dos"
     assert n["message"] == "• Batteries\n• Get towels"
     assert [a["title"] for a in n["data"]["actions"]] == ["✅ All done", "⏰ 1 h", "📋 Open"]
-    assert n["data"]["actions"][2] == {"action": "URI", "title": "📋 Open", "uri": "/nudge/todo"}
+    assert n["data"]["actions"][2] == {"action": "URI", "title": "📋 Open", "uri": "/nudge/list/Gym"}
+    assert n["data"]["clickAction"] == "/nudge/list/Gym"  # a tap on it opens that list
     await move(hass, "not_home")
     assert "nudge-list-Gym" in world.cleared  # leaving clears it
     # Ticked off one in Google Tasks: next arrival shows only what's left.
@@ -146,7 +147,7 @@ async def test_voice_remind(hass, world, assist):
 
 async def test_voice_remind_without_place_adds_nothing(hass, world, assist):
     await setup(hass, world, [])
-    assert (await say(hass, "remind me to call Mike")).startswith("I didn't hear a place.")
+    assert (await say(hass, "remind me to call Mike")).startswith("I didn't hear a place or a project.")
     assert world.added == []
 
 
