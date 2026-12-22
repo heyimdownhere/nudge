@@ -73,3 +73,41 @@ set_category:
       required: false
       selector:
         text:
+set_project:
+  fields:
+    uid:
+      required: true
+      selector:
+        text:
+    project:
+      required: false
+      selector:
+        text:
+save_label:
+  fields:
+    kind:
+      required: true
+      selector:
+        select:
+          options: [project, category]
+    name:
+      required: true
+      selector:
+        text:
+    aliases:
+      required: false
+      example: ["moon crew", "the bug game"]
+      selector:
+        text:
+          multiple: true
+delete_label:
+  fields:
+    kind:
+      required: true
+      selector:
+        select:
+          options: [project, category]
+    name:
+      required: true
+      selector:
+        text:

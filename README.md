@@ -4,11 +4,12 @@
 
 **Location reminders and place to-do lists for Home Assistant, set by voice, that nag you until they're done.**
 
-Nudge does two things, both straight from your Google Tasks:
+Nudge does three things, all straight from your Google Tasks:
 
 | | You add | Nudge does |
 |---|---|---|
 | **Reminders** | "Buy milk **when I get home**" | Reminds you when you arrive (or leave), and keeps at it until you tap **Done** |
+| **Projects** | "Add a dark mode **in garden planner**" | Puts the task in that project on the Nudge screen, however you say the name |
 | **Place to-do lists** | "Batteries **at Costco**", "Fix the door **at home**" | One notification with everything still open there: when you arrive, or after you've been there a while (Home: 20 min, once a day), until it's all ticked off |
 
 **Add them however you like; Nudge can add them itself.**
@@ -42,7 +43,7 @@ On your phone, Nudge notifications have buttons, so you never need to open anyth
 
 Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhere.github.io/nudge/
 
-> **Status: 0.8, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback, auto zones and the Nudge screen are in daily use; the engine is covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
+> **Status: 0.10, running on a real Home Assistant with Google Tasks.** Reminders, place to-do lists, voice through Assist, the Claude fallback, auto zones and the Nudge screen are in daily use; the engine is covered by tests that run inside a test Home Assistant (including Assist's real sentence matching).
 
 ## What you can say
 | You say | Nudge does |
@@ -68,7 +69,7 @@ Reminders without a place ("call mum at 6") are left to Google as usual. Words a
 | High | Double buzz | Every 15 min |
 | Urgent | Rings like an alarm, even on silent; can't be swiped away | Every 5 min |
 
-Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a Wear OS watch too.
+Every notification has **✅ Done** and **⏰ 15 min** buttons. They show on a Wear OS watch too. A tap on the notification itself opens that reminder on the Nudge screen. If Google doesn't answer when you tap Done, Nudge tries again, and tells you if the task is still open.
 
 ## Settings
 Settings → Devices & services → Nudge → **Configure**:
@@ -92,13 +93,23 @@ A task like **"Batteries at Costco"** or **"Fix the squeaky door at home"** (no 
 - **When it shows** is set per zone on the Nudge screen (the ⏱ button on the zone's list): on arrival, or after 5 to 60 minutes there, and optionally at most once a day. Defaults: shops on arrival; Home after 20 minutes and once a day (coming and going doesn't repeat it); Work after 20 minutes. Leave before the time is up and nothing is sent; quiet hours hold a delayed list till morning. A restart in between doesn't lose it.
 - **Set times while you're there**: also per zone (same ⏱ sheet), up to 6 times of day such as 10 AM and 2 PM. At each one, if you're at that place and something is on its list, the list shows again, so a long stay at home still brings your to-dos up. Not in quiet hours, not if the list is empty, and a time that passes before you arrive doesn't count (arriving shows the list the usual way). Missed by a restart, it still shows within 30 minutes.
 - It doesn't nag: once per visit, plus any set times. It goes away when you leave, and comes back next time until everything is checked off.
-- **⏰ 1 h** takes it away and shows it again in an hour if you're still there. **📋 Open** opens the Nudge screen's To-do tab, to tick items off one by one.
+- **⏰ 1 h** takes it away and shows it again in an hour if you're still there. **📋 Open**, or a tap on the notification, opens that list on the Nudge screen, to tick items off one by one.
 - Tick items off anywhere and they drop off, even while the notification is up. **✅ All done** ticks off the whole list.
 - A plain task gets a zone from the Nudge screen too (tap it, pick the zone): Nudge renames it "… at Home" in Google Tasks, so the task list stays the one place everything lives.
 - **A list named after a zone is that zone's to-do list.** Nudge also reads your other Home Assistant to-do lists whose name matches a zone (Home, Work, Apartment, ...): everything on the "Home" list is a Home to-do, no "at home" needed, and it counts for exactly that zone. Pick other lists in Settings. Ticking off, Undo and renames happen in the list the item lives in; quick add and voice still go to your main list.
 - Reminders ("…**when I get to** Costco") still nag until Done; both show when you arrive. A "when I…" task on a zone's list is still a reminder.
 - Times aren't places: "Call mom at 6", "Dinner at noon" or "Look at the car" stay plain tasks.
 - A place with no zone gets the same "📍 Where is …?" question as reminders.
+
+## Projects and categories
+End a task with a project's name and it lands in that project: **"Remind me to add a dark mode in garden planner"** (to Gemini or Assist). *In*, *to*, *for* and *on* all work, and so does "Garden planner: add a dark mode".
+
+- **It doesn't have to be spelled right.** Spaces, dashes and capitals don't matter, and a close spelling counts ("garden planer"), since speech to text rarely gets a repo name right. Names under five letters must match exactly.
+- **Also called:** on the Nudge screen's **Projects** tab, tap a project and add anything else you call it ("the plant app"). Tasks you already have follow straight away. Categories (Errands, Chores, ...) work the same way: "Return the drill in errands".
+- The **Projects** tab shows everything open per project, reminders included, and is where you add or delete projects and categories. On the To-do tab, sort by project, or tap a task to pick its project by hand; that wins over the title.
+- It goes with a place: "Print the logo **at home for garden planner**" is on Home's list and in the project. A place wins when it could be either ("when I get to ...", "take it to work").
+- The title in Google Tasks isn't changed. Projects are kept in Home Assistant.
+- **Add many at once**, e.g. your GitHub repos: call `nudge.save_label` for each (`kind: project`, `name`, and optionally `aliases`).
 
 ## Voice without Gemini: Home Assistant Assist
 Gemini is unreliable with lists ("add X to my Costco list" goes to Google Keep, which Home Assistant can't read). Nudge teaches Home Assistant's own assistant these sentences. They're matched on your server, with no AI, so they're instant and exact:
@@ -109,11 +120,12 @@ Gemini is unreliable with lists ("add X to my Costco list" goes to Google Keep, 
 | "Remind me to call Mike when I get to work" | Call Mike when I get to work | "OK, I'll remind you to call Mike when you get to Work." |
 | "Remind me to email Dave when I get to work on weekdays" | Email Dave when I get to work on weekdays | "OK, I'll remind you to email Dave when you get to Work on weekdays." |
 | "Remind me to get batteries at Costco" | Get batteries at Costco | "Added get batteries to your Costco list." |
-| "What's on my Costco list?" | (nothing) | "On your Costco list: batteries and paper towels." |
+| "Remind me to add a dark mode in garden planner" / "Add a dark mode to my garden planner list" | Add a dark mode in garden planner | "OK, in garden-planner: add a dark mode." |
+| "What's on my Costco list?" / "… my garden planner list?" | (nothing) | "On your Costco list: batteries and paper towels." |
 
 Use it from the Companion app (set it as your phone's default assistant), the Assist tile on a Wear OS watch, or a Home Assistant Voice speaker.
 
-Measured on a real install (Home Assistant Cloud speech-to-text): every test sentence was heard word for word in about 0.7 s; reading a list back answers in about 35 ms, and adding one in under a second (that includes writing it to Google Tasks). A "remind me to …" with no place adds nothing and tells you how to say it. Everything lands in the same Google Tasks list, so the rest of Nudge works as usual. Setup: [docs/SETUP.md](docs/SETUP.md#8-voice-with-home-assistant-assist).
+Measured on a real install (Home Assistant Cloud speech-to-text): every test sentence was heard word for word in about 0.7 s; reading a list back answers in about 35 ms, and adding one in under a second (that includes writing it to Google Tasks). A "remind me to …" with no place or project adds nothing and tells you how to say it. Everything lands in the same Google Tasks list, so the rest of Nudge works as usual. Setup: [docs/SETUP.md](docs/SETUP.md#8-voice-with-home-assistant-assist).
 
 ## Places without a zone
 

@@ -41,6 +41,12 @@ LIST_LATER_MINUTES = 60
 ACTION_ZONE_USE = "NUDGE_ZONE_USE::"  # use the place found on OpenStreetMap
 ACTION_ZONE_HERE = "NUDGE_ZONE_HERE::"  # save where the person is now
 
+# Ticking a task off in its list is tried again after these waits (Google times out now and then).
+COMPLETE_RETRIES = (0, 3, 15)  # seconds
+# A tap on a popup that should be gone takes it off the phone again, at most this often per
+# popup: one tap can arrive several times.
+RECLEAR_AFTER = timedelta(seconds=5)
+
 # Auto zones (see places.py)
 CONF_AUTO_ZONES = "auto_zones"
 CONF_ZONE_SEARCH_KM = "zone_search_km"

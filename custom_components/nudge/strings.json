@@ -167,6 +167,52 @@
           "description": "The category's name. Empty = none."
         }
       }
+    },
+    "set_project": {
+      "name": "Set project",
+      "description": "Puts a task in a project (a new name is added to the choices). Leave the project empty for none, even if the title names one.",
+      "fields": {
+        "uid": {
+          "name": "Task id",
+          "description": "The task's uid in its list."
+        },
+        "project": {
+          "name": "Project",
+          "description": "The project's name. Empty = none."
+        }
+      }
+    },
+    "save_label": {
+      "name": "Save project or category",
+      "description": "Adds a project or category, or changes what else it's called. Say \"… in moonbase\" and a close spelling of the name, or of anything it's also called, puts the task there.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "project or category."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The project's or category's name."
+        },
+        "aliases": {
+          "name": "Also called",
+          "description": "Other names for it when you say it, e.g. moon crew. Left out: unchanged. An empty list removes them."
+        }
+      }
+    },
+    "delete_label": {
+      "name": "Delete project or category",
+      "description": "Removes a project or category. Its tasks stay, without the label.",
+      "fields": {
+        "kind": {
+          "name": "Kind",
+          "description": "project or category."
+        },
+        "name": {
+          "name": "Name",
+          "description": "The project's or category's name."
+        }
+      }
     }
   }
 }

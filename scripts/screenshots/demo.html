@@ -80,6 +80,8 @@
     { uid: "t3", summary: "Send Mom the photos", status: "needs_action", due: day(1) },
     { uid: "t5", summary: "Pay the water bill", status: "needs_action", due: day(-1) },
     { uid: "t4", summary: "Fix the squeaky door", status: "needs_action" },
+    { uid: "t6", summary: "Add a dark mode in garden planner", status: "needs_action" },
+    { uid: "t7", summary: "Fix the login page in the recipe app", status: "needs_action", due: day(1) },
   ];
   const now = new Date().toISOString();
   const hass = {
@@ -87,6 +89,10 @@
       "sensor.nudge_alex_reminders": { entity_id: "sensor.nudge_alex_reminders", last_updated: now,
       state: String(reminders.length),
       attributes: { reminders, todo_entity: "todo.my_tasks", snooze_minutes: 15, zone_radius_m: 150,
+        projects: { "garden-planner": [], "recipe-box": ["the recipe app"], "home-server": [] },
+        categories: { Errands: [], Chores: ["housework"], Calls: [], Shopping: [], Work: [] },
+        task_labels: { t6: { project: "garden-planner", text: "Add a dark mode" }, t7: { project: "recipe-box", text: "Fix the login page" },
+          t2: { category: "Chores" } },
         place_options: { home: { delay: 20, daily: true }, Costco: { delay: 0, daily: false }, "Hardware Store": { delay: 10, daily: false } } } } },
     entities: { "sensor.nudge_alex_reminders": { platform: "nudge" } },
     config: { latitude: 0, longitude: 0 },

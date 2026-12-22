@@ -75,9 +75,7 @@ class Problems:
         self.engine.claude.record(event="problem_resolved", kind=kind, message=text)
         self._changed()
         if was_notified:
-            self.engine.hass.async_create_task(
-                self.engine._notify({"message": "clear_notification", "data": {"tag": f"nudge-problem-{kind}"}})
-            )
+            self.engine.hass.async_create_task(self.engine.async_clear_tag(f"nudge-problem-{kind}"))
 
     def _changed(self) -> None:
         """Refresh the sensor (its `problems` attribute)."""

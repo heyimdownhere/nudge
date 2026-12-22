@@ -2,7 +2,8 @@
 // Home Assistant sets `hass` on every state change, we redraw the list from the
 // Nudge reminders sensor(s), and act through nudge.done / nudge.snooze / todo.add_item.
 // The To-do section is the rest of the task list (tasks without a place), read with
-// todo/item/list and ticked off with todo.update_item.
+// todo/item/list and ticked off with todo.update_item. The Projects tab groups every task
+// by the project its title names ("... in moonbase"); nudge.save_label edits the names.
 
 const ICON_HOME = "mdi:home-variant";
 const ICON_PLACE = "mdi:map-marker";
@@ -34,10 +35,12 @@ class NudgePanel extends HTMLElement {
     this._lastStates = null;
     this._todos = []; // open tasks in the list, from todo/item/list (plain to-dos are picked out in _data)
     this._todoOpen = false; // "Show all" pressed on the To-do section
-    // Two tabs: "reminders" (nag until done) and "todo" (place lists + plain to-dos).
-    this._tab = localStorage.getItem("nudge-tab") === "todo" ? "todo" : "reminders";
-    // To-do tab order: "due" (date groups), "place" (by zone), "category"
-    this._sort = ["place", "category"].includes(localStorage.getItem("nudge-sort")) ? localStorage.getItem("nudge-sort") : "due";
+    // Three tabs: "reminders" (nag until done), "todo" (place lists + plain to-dos) and
+    // "projects" (tasks from both by project, and the names projects and categories go by).
+    this._tab = TABS.includes(localStorage.getItem("nudge-tab")) ? localStorage.getItem("nudge-tab") : "reminders";
+    this._focus = null; // what a tapped notification points at: { uid } or { zone }
+    // To-do tab order: "due" (date groups), "place" (by zone), "category", "project"
+    this._sort = ["place", "category", "project"].includes(localStorage.getItem("nudge-sort")) ? localStorage.getItem("nudge-sort") : "due";
   }
 
   set narrow(v) {
@@ -96,11 +99,13 @@ class NudgePanel extends HTMLElement {
 
   _data() {
     const sensors = this._sensors();
+    const merged = (attr) => Object.assign({}, ...sensors.map((s) => s.attributes[attr] || {}));
+    const labels = merged("task_labels"); // uid -> { project, category, text without the label }
     const items = [];
     for (const s of sensors) {
       for (const r of s.attributes.reminders || []) {
         if (r.uid && this._gone.has(r.uid)) continue;
-        items.push({ ...r, todo: r.list || s.attributes.todo_entity, snooze: s.attributes.snooze_minutes || 15 });
+        items.push({ ...r, text: labels[r.uid]?.text || r.text, todo: r.list || s.attributes.todo_entity, snooze: s.attributes.snooze_minutes || 15 });
       }
     }
     const todo = sensors.map((s) => s.attributes.todo_entity).find(Boolean);
@@ -109,16 +114,17 @@ class NudgePanel extends HTMLElement {
     const plain = mergeCopies(
       this._todos
         .filter((t) => !tracked.has(t.uid) && !this._gone.has(t.uid))
-        .map((t) => ({ uid: t.uid, text: t.summary, due: t.due || null, todo: t.list, plain: true }))
+        .map((t) => ({ uid: t.uid, text: labels[t.uid]?.text || t.summary, summary: t.summary, due: t.due || null, todo: t.list, plain: true }))
     ).sort(byDue);
-    const cats = sensors.map((s) => s.attributes.categories).find(Boolean) || { names: [], items: {} };
     return {
       found: sensors.length > 0,
       todo,
       plain,
       placeOptions: sensors.map((s) => s.attributes.place_options).find(Boolean) || {},
-      categories: cats.names,
-      categoryOf: (uid) => cats.items[uid] || null,
+      categories: merged("categories"), // name -> what else it's called
+      projects: merged("projects"),
+      categoryOf: (uid) => labels[uid]?.category || null,
+      projectOf: (uid) => labels[uid]?.project || null,
       reminding: items.filter((i) => i.status === "reminding"),
       noZone: items.filter((i) => i.status === "no zone"),
       waiting: items.filter((i) => i.status === "waiting"),
@@ -471,8 +477,9 @@ class NudgePanel extends HTMLElement {
         <span class="menu"></span>
         <div class="brand"><span class="logo"><ha-icon icon="mdi:map-marker-radius"></ha-icon></span><span class="brand-name">Nudge</span></div>
         <div class="tabs" role="tablist">
-          <button role="tab" data-tab="reminders"><ha-icon icon="mdi:bell-outline"></ha-icon>Reminders<span class="tab-n"></span></button>
-          <button role="tab" data-tab="todo"><ha-icon icon="mdi:format-list-checks"></ha-icon>To-do<span class="tab-n"></span></button>
+          <button role="tab" data-tab="reminders"><ha-icon icon="mdi:bell-outline"></ha-icon><span class="tab-l">Reminders</span><span class="tab-n"></span></button>
+          <button role="tab" data-tab="todo"><ha-icon icon="mdi:format-list-checks"></ha-icon><span class="tab-l">To-do</span><span class="tab-n"></span></button>
+          <button role="tab" data-tab="projects"><ha-icon icon="mdi:folder-outline"></ha-icon><span class="tab-l">Projects</span><span class="tab-n"></span></button>
         </div>
       </div>
       <main>
@@ -520,6 +527,8 @@ class NudgePanel extends HTMLElement {
       }
       const edit = e.target.closest("[data-edit]");
       if (edit) return void this._openTodo(edit.dataset.edit);
+      const label = e.target.closest("[data-label]");
+      if (label) return void this._openLabel(label.dataset.kind, label.dataset.label);
       const timing = e.target.closest("[data-timing]");
       if (timing) return void this._openTiming(timing.dataset.timing);
       if (e.target.closest("[data-clear-old]")) return void this._openClearOld();
@@ -548,16 +557,19 @@ class NudgePanel extends HTMLElement {
     const reminderCount = d.reminding.length + d.waiting.length + d.noZone.length;
     const todoCount = listCount + d.plain.length;
     const onTodo = this._tab === "todo";
+    const onProjects = this._tab === "projects";
+    const inProjects = [...d.reminding, ...d.noZone, ...d.waiting, ...d.lists, ...d.plain].filter((i) => d.projectOf(i.uid));
     for (const btn of root.querySelectorAll("[data-tab]")) {
       const on = btn.dataset.tab === this._tab;
       btn.classList.toggle("on", on);
       btn.setAttribute("aria-selected", on);
-      const n = btn.dataset.tab === "todo" ? todoCount : reminderCount;
+      const n = { todo: todoCount, projects: inProjects.length, reminders: reminderCount }[btn.dataset.tab];
       const tag = btn.querySelector(".tab-n");
       tag.textContent = n || "";
       tag.classList.toggle("hot", btn.dataset.tab === "reminders" && d.reminding.length > 0);
     }
-    this._input.placeholder = onTodo ? "Fix the squeaky door at home" : this._example;
+    this._input.placeholder = onProjects ? `Fix the menu in ${Object.keys(d.projects)[0] || "my project"}` : onTodo ? "Fix the squeaky door at home" : this._example;
+    root.querySelector(".stats").hidden = onProjects;
     root.querySelector(".stats").innerHTML = onTodo
       ? `${stat(listCount, listPlaces ? `On ${listPlaces} place list${listPlaces > 1 ? "s" : ""}` : "On place lists", "cool", "mdi:map-marker-check-outline", "lists", this._filter)}
          ${stat(d.plain.length, "To-do", "cool", "mdi:format-list-checks", "todo", this._filter)}`
@@ -568,6 +580,10 @@ class NudgePanel extends HTMLElement {
     if (!d.found) {
       content.innerHTML = empty("mdi:map-marker-question", "Nudge isn't running", "Add the Nudge integration in Settings → Devices & services.");
       return;
+    }
+    if (onProjects) {
+      content.innerHTML = this._projectsTab(inProjects, d);
+      return void this._showFocus();
     }
     if (!(onTodo ? todoCount : reminderCount)) {
       content.innerHTML = onTodo
@@ -601,8 +617,8 @@ class NudgePanel extends HTMLElement {
       html += groupBy(d.waiting).map(([place, rs]) => `<div class="card">${this._placeBlock(place, rs, "waiting")}</div>`).join("");
     }
     if (onTodo) html += sortBar(this._sort);
-    if (onTodo && this._sort === "category") {
-      html += this._categoryBlocks([...(show("lists") ? d.lists : []), ...(show("todo") ? d.plain : [])], d);
+    if (onTodo && (this._sort === "category" || this._sort === "project")) {
+      html += this._labelBlocks(this._sort, [...(show("lists") ? d.lists : []), ...(show("todo") ? d.plain : [])], d);
     } else {
       if (show("lists") && d.lists.length) {
         html += `<h2>Place to-dos</h2>`;
@@ -614,6 +630,25 @@ class NudgePanel extends HTMLElement {
     }
     if (show("todo") && this._todoError) html += `<div class="hint bad">Couldn't read the to-do list: ${esc(this._todoError)}</div>`;
     content.innerHTML = html;
+    this._showFocus();
+  }
+
+  // Point out what the tapped notification was about: scroll to it once, and outline it for a
+  // few seconds (redraws in between keep the outline).
+  _showFocus() {
+    const f = this._focus;
+    if (!f) return;
+    const attr = f.uid ? "data-swipe" : "data-zone-card";
+    const el = this.shadowRoot.querySelector(`[${attr}="${CSS.escape(f.uid || f.zone)}"]`);
+    if (!el) return;
+    el.classList.add("focus");
+    if (f.shown) return;
+    f.shown = true;
+    requestAnimationFrame(() => el.scrollIntoView({ block: "center", behavior: "smooth" }));
+    setTimeout(() => {
+      if (this._focus === f) this._focus = null;
+      this.shadowRoot.querySelectorAll(".focus").forEach((e) => e.classList.remove("focus"));
+    }, FOCUS_MS);
   }
 
   _showTab(tab) {
@@ -630,6 +665,11 @@ class NudgePanel extends HTMLElement {
   _checkPickLink() {
     if (!this._hass || this.shadowRoot.querySelector(".sheet")) return;
     const loc = window.location;
+    const at = loc.pathname.match(/\/(item|list)\/([^/?#]+)/);
+    if (at) {
+      history.replaceState(history.state, "", loc.pathname.replace(/\/(item|list)\/.*/, ""));
+      return void this._openFrom(at[1], decodeURIComponent(at[2]));
+    }
     if (/\/todo\/?$/.test(loc.pathname)) {
       // "Open" on a place list notification: the To-do tab
       history.replaceState(history.state, "", loc.pathname.replace(/\/todo\/?$/, ""));
@@ -641,6 +681,17 @@ class NudgePanel extends HTMLElement {
     history.replaceState(history.state, "", loc.pathname.replace(/\/pick\/.*/, ""));
     this._showTab("reminders");
     if (this._data().noZone.some((r) => r.uid === uid)) this._openMap(uid);
+  }
+
+  // A tapped notification: /nudge/item/<uid> (a reminder) or /nudge/list/<zone> (a place's list).
+  _openFrom(kind, id) {
+    const item = kind === "item" ? this._item(id) : this._data().lists.find((r) => r.zone === id);
+    if (!item) this._toast(kind === "item" ? "That one's already done." : `Nothing left on ${title(id)}'s list.`);
+    this._focus = item ? (kind === "item" ? { uid: id } : { zone: id }) : null;
+    this._filter = null;
+    this._tab = kind === "list" || item?.kind === "list" ? "todo" : "reminders";
+    if (kind === "list" && !["due", "place"].includes(this._sort)) this._sort = "place"; // the only orders with zone cards
+    this._render();
   }
 
   connectedCallback() {
@@ -666,7 +717,7 @@ class NudgePanel extends HTMLElement {
     ].filter(Boolean);
     return swipeable(r.uid, `
       <div class="card hot swipe-front ${busy ? "busy" : ""} ${esc(r.priority)}">
-        <div class="hot-text">${prio(r.priority)}${esc(r.text)}</div>
+        <div class="hot-text">${prio(r.priority)}${esc(r.text)}${this._tags(r.uid)}</div>
         <div class="meta">${bits.join(" · ")}</div>
         <div class="actions">
           <button class="done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon>Done</button>
@@ -701,17 +752,16 @@ class NudgePanel extends HTMLElement {
   }
 
   // One to-do row: tick, text (×copies, category, place), due date. Tap the text for the sheet.
-  _todoRow(t, { hideToday = false, showPlace = false, showCategory = true } = {}) {
+  _todoRow(t, { hideToday = false, showPlace = false, hide = null } = {}) {
     const busy = this._busy.has(t.uid);
     const due = dueLabel(t.due);
     const uids = t.uids || [t.uid];
     const copies = uids.length > 1 ? `<span class="copies" title="In your list ${uids.length} times">×${uids.length}</span>` : "";
-    const cat = showCategory && this._view.categoryOf(t.uid);
     const place = showPlace && !t.plain ? `<span class="tag place"><ha-icon icon="${t.place === "home" ? ICON_HOME : ICON_PLACE}"></ha-icon>${esc(title(t.place))}</span>` : "";
     return swipeable(t.uid, `
       <div class="row swipe-front ${busy ? "busy" : ""}">
         <button class="tick" title="Done" aria-label="Mark ${esc(t.text)} done" data-uid="${esc(t.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
-        <div class="row-text editable" data-edit="${esc(t.uid)}" title="Due date, zone, category">${esc(t.text)}${copies}${place}${cat ? `<span class="tag">${esc(cat)}</span>` : ""}</div>
+        <div class="row-text editable" data-edit="${esc(t.uid)}" title="Due date, zone, project, category">${esc(t.text)}${copies}${place}${this._tags(t.uid, hide)}</div>
         ${due && !(hideToday && dueGroup(t.due) === "today") ? `<span class="due ${due.kind}">${esc(due.text)}</span>` : ""}
       </div>`);
   }
@@ -721,22 +771,52 @@ class NudgePanel extends HTMLElement {
     return `<h2>No place</h2><div class="card todo">${items.map((t) => this._todoRow(t)).join("")}</div>`;
   }
 
-  // Sort by category: one card per category (in the order offered), uncategorised last.
-  _categoryBlocks(items, d) {
-    const groups = new Map(d.categories.map((c) => [c, []]));
+  // A task's project and category, except the kind the rows are grouped by already.
+  _tags(uid, hide) {
+    const project = hide !== "project" && this._view.projectOf(uid);
+    const category = hide !== "category" && this._view.categoryOf(uid);
+    return (project ? `<span class="tag project"><ha-icon icon="mdi:folder-outline"></ha-icon>${esc(project)}</span>` : "")
+      + (category ? `<span class="tag">${esc(category)}</span>` : "");
+  }
+
+  // Tasks grouped by "project" or "category": [[name, tasks], ...] in the order offered, then [null, the rest].
+  _byLabel(kind, items, d) {
+    const of = kind === "project" ? d.projectOf : d.categoryOf;
+    const groups = new Map(Object.keys(kind === "project" ? d.projects : d.categories).map((n) => [n, []]));
     const none = [];
-    for (const t of [...items].sort(byDue)) {
-      const c = d.categoryOf(t.uid);
-      if (c && groups.has(c)) groups.get(c).push(t);
-      else none.push(t);
-    }
-    let html = "";
-    for (const [c, list] of [...groups, [null, none]]) {
-      if (!list.length) continue;
-      html += `<h2>${c ? esc(c) : "No category"}<span class="count">${list.length}</span></h2>`;
-      html += `<div class="card todo">${list.map((t) => this._todoRow(t, { showPlace: true, showCategory: false })).join("")}</div>`;
-    }
-    return html || empty("mdi:check-circle-outline", "Nothing to do", "Add one above.");
+    for (const t of [...items].sort(byDue)) (groups.get(of(t.uid)) || none).push(t);
+    return [...groups, [null, none]];
+  }
+
+  // To-do tab sorted by project or category: one card each, unlabelled last.
+  _labelBlocks(kind, items, d) {
+    return this._byLabel(kind, items, d)
+      .filter(([, list]) => list.length)
+      .map(([name, list]) => `<h2>${name ? esc(name) : `No ${kind}`}<span class="count">${list.length}</span></h2>
+        <div class="card todo">${list.map((t) => this._todoRow(t, { showPlace: true, hide: kind })).join("")}</div>`)
+      .join("") || empty("mdi:check-circle-outline", "Nothing to do", "Add one above.");
+  }
+
+  // The Projects tab: every project with open tasks (reminders too), then all the names, to edit.
+  _projectsTab(items, d) {
+    const cards = this._byLabel("project", items, d)
+      .filter(([name, list]) => name && list.length)
+      .map(([name, list]) => `<div class="card"><div class="place">
+          <div class="place-head"><span class="place-icon list"><ha-icon icon="mdi:folder-outline"></ha-icon></span>
+            <span class="place-name">${esc(name)}</span>
+            <button class="timing" data-kind="project" data-label="${esc(name)}" title="What else it's called"><ha-icon icon="mdi:microphone-outline"></ha-icon>Names</button>
+            <span class="count">${list.length}</span></div>
+          ${list.map((t) => this._todoRow(t, { showPlace: true, hide: "project" })).join("")}</div></div>`)
+      .join("");
+    const chips = (kind, labels) => `<div class="opts chips">${Object.entries(labels)
+      .map(([n, also]) => `<button class="opt" data-kind="${kind}" data-label="${esc(n)}">${esc(n)}${also.length ? `<span class="also">+${also.length}</span>` : ""}</button>`)
+      .join("")}<button class="opt ghosted" data-kind="${kind}" data-label=""><ha-icon icon="mdi:plus"></ha-icon>New</button></div>`;
+    return `${cards ? `<h2>Open in projects</h2>${cards}` : ""}
+      <h2>All projects</h2>
+      <div class="sec-note names">Say “… in moonbase” and the task lands there; a close spelling is fine. Tap one to add other names you call it.</div>
+      ${chips("project", d.projects)}
+      <h2>Categories</h2>
+      ${chips("category", d.categories)}`;
   }
 
   // -- sheets: a to-do's date and zone, a zone's timing, clearing old to-dos ----------
@@ -784,7 +864,7 @@ class NudgePanel extends HTMLElement {
     const item = this._item(uid);
     if (!item) return;
     const d = this._data();
-    const cat = d.categoryOf(item.uid);
+    const reminder = !item.plain && item.kind !== "list"; // its place is part of "when I get to ..."
     const zones = this._zoneNames();
     const here = item.plain ? null : item.zone;
     const due = item.plain ? dueLabel(item.due) : null;
@@ -798,21 +878,19 @@ class NudgePanel extends HTMLElement {
         <div class="opts">${dueOpts}
           <label class="opt date"><ha-icon icon="mdi:calendar"></ha-icon><input type="date" value="${esc(item.due || "")}" aria-label="Pick a date"></label>
           ${item.due ? `<button class="opt ghosted" data-due="">No date</button>` : ""}</div>` : ""}
-      <div class="sec">${item.plain ? "Put it on a zone's list" : "Move to another zone"}</div>
+      ${reminder ? "" : `<div class="sec">${item.plain ? "Put it on a zone's list" : "Move to another zone"}</div>
       <div class="sec-note">${item.plain
         ? "It then shows on your phone when you're there (renamed “… at Home” in your task list)."
         : item.on_zone_list ? `It's on the ${esc(title(item.place))} list, so it belongs there; another zone renames it “… at Costco”.`
         : "Or take it off, back to a plain to-do."}${extra.length ? " The extra copies are ticked off." : ""}</div>
       <div class="opts">${zones.map((z) => `<button class="opt ${z === here ? "on" : ""}" data-zone="${esc(z)}" ${z === here ? "disabled" : ""}><ha-icon icon="${z === "home" ? ICON_HOME : ICON_PLACE}"></ha-icon>${esc(title(z))}</button>`).join("")}
-        ${item.plain || item.on_zone_list ? "" : `<button class="opt ghosted" data-zone="">No place</button>`}</div>
-      <div class="sec">Category</div>
-      <div class="opts">${d.categories.map((c) => `<button class="opt ${c === cat ? "on" : ""}" data-cat="${esc(c)}" ${c === cat ? "disabled" : ""}>${esc(c)}</button>`).join("")}
-        <form class="opt newcat"><input type="text" maxlength="30" placeholder="New…" aria-label="New category" enterkeyhint="done"></form>
-        ${cat ? `<button class="opt ghosted" data-cat="">None</button>` : ""}</div>
+        ${item.plain || item.on_zone_list ? "" : `<button class="opt ghosted" data-zone="">No place</button>`}</div>`}
+      ${pickLabel("project", d.projects, d.projectOf(item.uid))}
+      ${pickLabel("category", d.categories, d.categoryOf(item.uid))}
       ${extra.length ? `
         <div class="sec">In your list ${item.uids.length} times</div>
         <div class="opts"><button class="opt" data-merge><ha-icon icon="mdi:merge"></ha-icon>Merge into one</button></div>` : ""}`;
-    const sub = item.plain ? (due ? `Due: ${esc(due.text)}` : "No due date") : `On ${esc(title(item.place))}'s list`;
+    const sub = item.plain ? (due ? `Due: ${esc(due.text)}` : "No due date") : reminder ? `${item.when === "leave" ? "When you leave" : "When you get to"} ${esc(title(item.place))}` : `On ${esc(title(item.place))}'s list`;
     const { sheet, close } = this._sheet(item.text, sub, body);
     const dropExtra = async () => {
       for (const u of extra) {
@@ -838,14 +916,66 @@ class NudgePanel extends HTMLElement {
       })
     );
     sheet.querySelector("[data-merge]")?.addEventListener("click", () => this._change(close, dropExtra, "Merged into one"));
-    const setCat = (category) =>
-      this._change(close, () => this._hass.callService("nudge", "set_category", { uid: item.uid, category }),
-        category ? `Category: ${category}` : "Category removed");
-    sheet.querySelectorAll("[data-cat]").forEach((b) => b.addEventListener("click", () => setCat(b.dataset.cat)));
-    sheet.querySelector(".newcat").addEventListener("submit", (e) => {
+    const setLabel = (kind, name) =>
+      this._change(close, async () => {
+        for (const u of item.uids || [item.uid]) await this._hass.callService("nudge", `set_${kind}`, { uid: u, [kind]: name });
+      }, name ? `${title(kind)}: ${name}` : `${title(kind)} removed`);
+    sheet.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => setLabel(b.dataset.kind, b.dataset.pick)));
+    sheet.querySelectorAll(".newcat").forEach((form) =>
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const name = form.querySelector("input").value.trim();
+        if (name) setLabel(form.dataset.kind, name);
+      })
+    );
+  }
+
+  // A project's or category's other names (for saying it), or a new one (name = "").
+  _openLabel(kind, name) {
+    const d = this._data();
+    let also = [...((kind === "project" ? d.projects : d.categories)[name] || [])];
+    const example = name || "moonbase";
+    const { sheet, close } = this._sheet(name || `New ${kind}`, kind === "project" ? "Project" : "Category", `
+      ${name ? "" : `<div class="sec">Name</div><div class="opts"><input class="field name" type="text" maxlength="40" placeholder="${kind === "project" ? "moonbase" : "Garden"}" aria-label="Name"></div>`}
+      <div class="sec">Also called</div>
+      <div class="opts also-list"></div>
+      <form class="opts add-also"><input class="field" type="text" maxlength="40" placeholder="${kind === "project" ? "moon crew" : "yard work"}" aria-label="Another name" enterkeyhint="done"><button class="opt" type="submit"><ha-icon icon="mdi:plus"></ha-icon>Add</button></form>
+      <div class="sec-note">“Remind me to … in ${esc(example)}” works with any of these, and close spellings count. Spaces, dashes and capitals don't matter.</div>
+      <div class="sheet-foot"><div class="picked">${name ? `<button class="opt ghosted" data-delete><ha-icon icon="mdi:delete-outline"></ha-icon>Delete</button>` : ""}</div><button class="save">Save</button></div>`);
+    const input = sheet.querySelector(".add-also input");
+    const draw = () => {
+      sheet.querySelector(".also-list").innerHTML = also.map((a, i) => `<button class="opt on" data-i="${i}" title="Remove">${esc(a)} ✕</button>`).join("");
+    };
+    const addTyped = () => {
+      const a = input.value.trim();
+      if (a && !also.some((x) => x.toLowerCase() === a.toLowerCase())) also.push(a);
+      input.value = "";
+      draw();
+    };
+    draw();
+    sheet.querySelector(".also-list").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-i]");
+      if (b) also.splice(+b.dataset.i, 1);
+      draw();
+    });
+    sheet.querySelector(".add-also").addEventListener("submit", (e) => {
       e.preventDefault();
-      const name = e.target.querySelector("input").value.trim();
-      if (name) setCat(name);
+      addTyped();
+    });
+    sheet.querySelector(".save").addEventListener("click", () => {
+      addTyped(); // typed but not added yet: it was meant to be saved
+      const label = name || sheet.querySelector(".name").value.trim();
+      if (!label) return void this._toast(`Give the ${kind} a name first`);
+      this._change(close, () => this._hass.callService("nudge", "save_label", { kind, name: label, aliases: also }), `Saved ${label}`);
+    });
+    const del = sheet.querySelector("[data-delete]");
+    del?.addEventListener("click", () => {
+      if (!del.classList.contains("sure")) {
+        del.classList.add("sure");
+        del.lastChild.textContent = "Tap again to delete";
+        return;
+      }
+      this._change(close, () => this._hass.callService("nudge", "delete_label", { kind, name }), `Deleted ${name}; its tasks are still there`);
     });
   }
 
@@ -956,13 +1086,13 @@ class NudgePanel extends HTMLElement {
         return swipeable(r.uid, `
           <div class="row swipe-front ${busy ? "busy" : ""}">
             <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
-            <div class="row-text ${kind === "list" ? "editable" : ""}" ${kind === "list" ? `data-edit="${esc(r.uid)}" title="Zone, category"` : ""}>${prio(r.priority)}${esc(r.text)}${kind === "list" && this._view.categoryOf(r.uid) ? `<span class="tag">${esc(this._view.categoryOf(r.uid))}</span>` : ""}</div>
+            <div class="row-text ${kind === "list" ? "editable" : ""}" ${kind === "list" ? `data-edit="${esc(r.uid)}" title="Zone, project, category"` : ""}>${prio(r.priority)}${esc(r.text)}${this._tags(r.uid)}</div>
             ${trigger}
           </div>`);
       })
       .join("");
     return `
-      <div class="place">
+      <div class="place" ${kind === "list" && rs[0].zone ? `data-zone-card="${esc(rs[0].zone)}"` : ""}>
         <div class="place-head"><span class="place-icon ${kind}"><ha-icon icon="${icon}"></ha-icon></span>
           <span class="place-name">${esc(title(place))}</span>
           ${kind === "no-zone"
@@ -975,6 +1105,8 @@ class NudgePanel extends HTMLElement {
   }
 }
 
+const TABS = ["reminders", "todo", "projects"];
+const FOCUS_MS = 4000; // how long the thing a notification points at stays outlined
 const LATE_SHOWN = 5; // overdue to-dos shown before "Show all"
 const OLD_DAYS = 60; // "Clear old" offers to-dos overdue longer than this
 const DELAYS = [0, 5, 10, 20, 30, 60]; // minutes there before a zone's list shows
@@ -1027,7 +1159,7 @@ function oldTodos(items) {
 function mergeCopies(items) {
   const byText = new Map();
   for (const t of items) {
-    const k = `${t.todo}|${t.text.toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ").trim()}`;
+    const k = `${t.todo}|${t.summary.toLowerCase().replace(/[.!\s]+$/, "").replace(/\s+/g, " ").trim()}`;
     const seen = byText.get(k);
     if (!seen) byText.set(k, { ...t, uids: [t.uid] });
     else {
@@ -1041,7 +1173,18 @@ function mergeCopies(items) {
 function sortBar(current) {
   const opt = (key, label, icon) =>
     `<button class="${key === current ? "on" : ""}" data-sort="${key}" aria-pressed="${key === current}"><ha-icon icon="${icon}"></ha-icon>${label}</button>`;
-  return `<div class="sortbar"><span>Sort by</span>${opt("due", "Due date", "mdi:calendar")}${opt("place", "Place", "mdi:map-marker-outline")}${opt("category", "Category", "mdi:tag-outline")}</div>`;
+  return `<div class="sortbar"><span>Sort by</span>${opt("due", "Due date", "mdi:calendar")}${opt("place", "Place", "mdi:map-marker-outline")}${opt("category", "Category", "mdi:tag-outline")}${opt("project", "Project", "mdi:folder-outline")}</div>`;
+}
+
+// The choices for a task's project or category in its sheet, with a box for a new one.
+function pickLabel(kind, labels, current) {
+  const choices = Object.keys(labels)
+    .map((n) => `<button class="opt ${n === current ? "on" : ""}" data-kind="${kind}" data-pick="${esc(n)}" ${n === current ? "disabled" : ""}>${esc(n)}</button>`)
+    .join("");
+  return `<div class="sec">${title(kind)}</div>
+    <div class="opts">${choices}
+      <form class="opt newcat" data-kind="${kind}"><input type="text" maxlength="40" placeholder="New…" aria-label="New ${kind}" enterkeyhint="done"></form>
+      ${current ? `<button class="opt ghosted" data-kind="${kind}" data-pick="">None</button>` : ""}</div>`;
 }
 
 function timingLabel(o) {
@@ -1182,8 +1325,9 @@ ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
 .tab-n { font-size: 12px; color: var(--muted); }
 .tab-n:empty { display: none; }
 .tab-n.hot { color: #fff; background: var(--nudge-red); border-radius: 999px; padding: 0 6px; }
-@media (max-width: 420px) { .brand-name { display: none; } .tabs button { padding: 7px 10px; } }
-@media (max-width: 350px) { .tabs button ha-icon { display: none; } }
+@media (max-width: 560px) { .brand-name { display: none; } .tabs button { padding: 7px 9px; font-size: 13px; gap: 4px; } }
+@media (max-width: 430px) { .tabs button ha-icon { display: none; } }
+@media (max-width: 360px) { .logo { display: none; } .tabs button { padding: 7px 7px; } }
 .logo {
   width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
   background: radial-gradient(circle at 50% 40%, rgba(47,211,107,.28), rgba(47,211,107,.06)); color: var(--nudge-green);
@@ -1191,6 +1335,7 @@ ha-icon { --mdc-icon-size: 20px; display: inline-flex; }
 .logo ha-icon { --mdc-icon-size: 20px; }
 main { max-width: 680px; margin: 0 auto; padding: 16px 16px 48px; }
 
+.stats[hidden] { display: none; }
 .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .stat {
   font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%;
@@ -1323,6 +1468,7 @@ h2 {
   font-size: 12px; line-height: 1; border-radius: 999px; vertical-align: middle; white-space: nowrap;
 }
 .tag { color: #9cc8ff; background: rgba(80,160,255,.13); }
+.tag.project { color: #d3b3ff; background: rgba(170,110,255,.15); }
 .tag.place { color: var(--nudge-green); background: rgba(47,211,107,.12); }
 .tag ha-icon { --mdc-icon-size: 13px; display: inline-flex; width: 13px; height: 13px; }
 .sortbar { display: flex; align-items: center; gap: 6px; margin: 18px 0 -10px; font-size: 13px; color: var(--muted); flex-wrap: wrap; }
@@ -1344,6 +1490,18 @@ h2 .count { margin-left: 2px; letter-spacing: 0; }
   border: 1px solid var(--line); background: rgba(127,127,127,.1); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
 }
 .timing ha-icon { --mdc-icon-size: 15px; }
+.focus { position: relative; }
+.focus::after { content: ""; position: absolute; inset: 0; z-index: 1; border: 2px solid var(--nudge-green); border-radius: var(--radius); pointer-events: none; }
+.also { font-size: 12px; color: var(--muted); }
+.opts.chips { padding: 0 4px 6px; }
+.sec-note.names { margin: -2px 4px 10px; }
+.field {
+  flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; outline: 0;
+  color: var(--text); font: inherit; font-size: 16px; padding: 9px 14px;
+}
+.field:focus { border-color: var(--nudge-green); }
+.also-list:empty { display: none; }
+.opt.sure { color: var(--nudge-red); border-color: var(--nudge-red); }
 .sheet.small .sheet-box { height: auto; max-height: 88vh; }
 .sheet-body { overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
 .sec { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 14px 16px 6px; }

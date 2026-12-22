@@ -116,14 +116,14 @@ async def test_categories(hass, world):
     eng = await setup(hass, world, [{"uid": "p", "summary": "Call mom"}, {"uid": "c", "summary": "Batteries at the gym"}])
     await set_category(hass, "p", "calls")  # matches the existing "Calls"
     await set_category(hass, "c", "Big shop")  # a new one
-    cats = sensor(hass)["categories"]
-    assert cats["items"] == {"p": "Calls", "c": "Big shop"}
-    assert cats["names"][-1] == "Big shop" and "Errands" in cats["names"]
+    assert {u: row["category"] for u, row in sensor(hass)["task_labels"].items()} == {"p": "Calls", "c": "Big shop"}
+    names = list(sensor(hass)["categories"])
+    assert names[-1] == "Big shop" and "Errands" in names
     await set_category(hass, "p", "")
-    assert "p" not in sensor(hass)["categories"]["items"]
+    assert "p" not in sensor(hass)["task_labels"]
     with pytest.raises(ServiceValidationError, match="No open task"):
         await set_category(hass, "gone", "Calls")
     # A finished task's category is forgotten.
     world.items = [i for i in world.items if i["uid"] != "c"]
     await eng.async_sync()
-    assert eng.categories.items == {}
+    assert "c" not in eng.labels["category"].items
