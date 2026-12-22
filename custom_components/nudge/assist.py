@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
-from .parser import canonical_place, match_zones
+from .parser import canonical_place, days_label, match_zones
 
 if TYPE_CHECKING:
     from .engine import NudgeEngine
@@ -112,7 +112,8 @@ class NudgeAssist:
         where = "get home" if reminder.place == "home" else f"get to {_say_place(reminder.place)}"
         if reminder.event == "leave":
             where = "leave home" if reminder.place == "home" else f"leave {_say_place(reminder.place)}"
-        return f"OK, I'll remind you to {what} when you {where}."
+        on = f" on {days_label(reminder.days)}" if reminder.days else ""
+        return f"OK, I'll remind you to {what} when you {where}{on}."
 
     async def on_read(self, user_input: Any, result: Any) -> str:
         said = _slot(result, "place")

@@ -80,6 +80,55 @@ class ParseTest(unittest.TestCase):
             self.assertIsNone(parser.parse(title), title)
 
 
+class DaysTest(unittest.TestCase):
+    WEEKDAYS = (0, 1, 2, 3, 4)
+
+    def days(self, title):
+        r = parser.parse(title)
+        self.assertIsNotNone(r, title)
+        return r.text, r.place, r.days
+
+    def test_days_at_the_end(self):
+        self.assertEqual(self.days("Email Dave when I get to work on weekdays"), ("Email Dave", "work", self.WEEKDAYS))
+        self.assertEqual(self.days("Email Dave when arriving at work on weekdays"), ("Email Dave", "work", self.WEEKDAYS))
+        self.assertEqual(self.days("Email Dave when I get to work, weekdays only."), ("Email Dave", "work", self.WEEKDAYS))
+        self.assertEqual(self.days("Call mum when I get home during the week"), ("Call mum", "home", self.WEEKDAYS))
+        self.assertEqual(self.days("Mow the lawn when I get home at the weekend"), ("Mow the lawn", "home", (5, 6)))
+        self.assertEqual(self.days("Mow the lawn when I get home on weekends"), ("Mow the lawn", "home", (5, 6)))
+        self.assertEqual(self.days("Buy milk when I get home every Monday or Thursday"), ("Buy milk", "home", (0, 3)))
+        self.assertEqual(
+            self.days("Pick up kids when I get to school on Monday, Wednesday, and Friday"), ("Pick up kids", "school", (0, 2, 4))
+        )
+        # The part of the day is dropped, as "tonight" is.
+        self.assertEqual(self.days("Bins out when I leave home on Thursday nights"), ("Bins out", "home", (3,)))
+
+    def test_days_before_the_trigger_or_first(self):
+        self.assertEqual(self.days("Gym bag on Mondays when I leave home"), ("Gym bag", "home", (0,)))
+        self.assertEqual(self.days("On weekdays, remind me to email Dave when I get to work"), ("Email Dave", "work", self.WEEKDAYS))
+
+    def test_with_priority(self):
+        r = parser.parse("Urgent: take pills when I get home on weekdays")
+        self.assertEqual((r.text, r.priority, r.days), ("Take pills", "urgent", self.WEEKDAYS))
+
+    def test_not_days(self):
+        # Needs "on", "every", "only"...: a place or a task that merely contains a day stays as it is.
+        self.assertEqual(self.days("Buy wings when I get to TGI Fridays"), ("Buy wings", "tgi fridays", ()))
+        self.assertEqual(self.days("Plan the weekend when I get home"), ("Plan the weekend", "home", ()))
+        self.assertEqual(self.days("Buy milk when I get home"), ("Buy milk", "home", ()))
+        self.assertIsNone(parser.parse("Call mum at the weekend"))
+        self.assertIsNone(parser.parse_list_item("Call mum at the weekend"))
+
+    def test_label(self):
+        label = parser.days_label
+        self.assertEqual(label(self.WEEKDAYS), "weekdays")
+        self.assertEqual(label([6, 5]), "weekends")
+        self.assertEqual(label((0,)), "Mondays")
+        self.assertEqual(label((0, 2, 4)), "Mondays, Wednesdays and Fridays")
+        self.assertEqual(label(()), "")
+        self.assertEqual(label(None), "")
+        self.assertEqual(label(range(7)), "")
+
+
 class MatchZonesTest(unittest.TestCase):
     ZONES = {
         "zone.home": "Home",

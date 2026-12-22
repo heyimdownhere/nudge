@@ -22,6 +22,7 @@ from .const import (
     CONF_PERSON,
     CONF_REFRESH_SECONDS,
     CONF_QUIET_END,
+    CONF_QUIET_URGENT,
     CONF_QUIET_START,
     CONF_SNOOZE,
     CONF_ZONE_RADIUS,
@@ -134,6 +135,7 @@ class NudgeOptionsFlow(OptionsFlow):
             selector.TimeSelector()
         )
         fields[vol.Required(CONF_QUIET_END, default=opts.get(CONF_QUIET_END, DEFAULT_QUIET_END))] = selector.TimeSelector()
+        fields[vol.Required(CONF_QUIET_URGENT, default=opts.get(CONF_QUIET_URGENT, False))] = selector.BooleanSelector()
         fields[vol.Required(CONF_ALREADY_THERE, default=opts.get(CONF_ALREADY_THERE, ALREADY_THERE_NEXT))] = (
             selector.SelectSelector(
                 selector.SelectSelectorConfig(

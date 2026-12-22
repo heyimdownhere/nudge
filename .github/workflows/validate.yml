@@ -11,6 +11,18 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest discover tests -v
+  ha-tests:
+    # Engine, options and voice tests inside a test Home Assistant (*_test.py).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements_test.txt
+      - run: pip install -r requirements_test.txt
+      - run: python -m pytest -q
   hassfest:
     runs-on: ubuntu-latest
     steps:

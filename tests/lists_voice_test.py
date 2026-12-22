@@ -143,6 +143,9 @@ async def test_voice_remind(hass, world, assist):
     ]
     await hass.async_block_till_done()
     assert {r["text"] for r in eng.reminders.values()} >= {"Call Mike", "Lock the door", "Buy milk"}
+    assert await say(hass, "remind me to email Dave when I get to work on weekdays") == (
+        "OK, I'll remind you to email Dave when you get to Work on weekdays."
+    )
 
 
 async def test_voice_remind_without_place_adds_nothing(hass, world, assist):
