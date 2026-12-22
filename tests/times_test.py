@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from homeassistant.util import dt as dt_util
 
 from custom_components.nudge.engine import FIRING, WAITING
@@ -107,20 +109,79 @@ async def test_with_days(hass, world, freezer):
     assert len(world.shown) == 1
 
 
-async def test_already_there_option(hass, world, freezer):
-    at_local(freezer, 16)
+def at_home(hass) -> None:
     hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
-    await setup(hass, world, AFTER_6, options={"already_there": "now"})
-    assert world.shown == []
+
+
+@pytest.mark.parametrize("options", [None, {"already_there": "next"}, {"already_there": "now"}])
+async def test_already_there_says_so_and_reminds_at_its_time(hass, world, freezer, options):
+    at_local(freezer, 16)
+    at_home(hass)
+    entry = await setup(hass, world, AFTER_6, options=options)
+    assert [(n["title"], n["message"]) for n in world.shown] == [("📍 You're already home", "I'll remind you at 6 PM: Call mum")]
+    await resync(hass, entry)
+    assert len(world.shown) == 1  # said once
     await later(hass, freezer, 121)
-    assert len(world.shown) == 1
+    assert [n["title"] for n in world.shown[1:]] == ["📍 Arrived at home"]
+    assert world.shown[0]["data"]["tag"] == world.shown[1]["data"]["tag"]  # takes the notice's place
+    assert world.cleared == []
 
 
-async def test_already_there_default_needs_an_arrival(hass, world, freezer):
+async def test_already_there_then_left_clears_the_notice(hass, world, freezer):
     at_local(freezer, 16)
-    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
+    at_home(hass)
     await setup(hass, world, AFTER_6)
+    await move(hass, "not_home")
+    assert world.cleared == ["nudge-t"]
     await later(hass, freezer, 121)
+    assert len(world.shown) == 1  # only the notice
+    await move(hass, "home")
+    assert world.shown[-1]["title"] == "📍 Arrived at home"
+
+
+async def test_already_there_left_while_restarting_clears_the_notice(hass, world, freezer):
+    at_local(freezer, 16)
+    at_home(hass)
+    entry = await setup(hass, world, AFTER_6)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await move(hass, "not_home")
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert world.cleared == ["nudge-t"] and "told" not in engine(hass, entry).reminders["t"]
+
+
+async def test_already_there_notice_follows_an_edit(hass, world, freezer):
+    at_local(freezer, 16)
+    at_home(hass)
+    entry = await setup(hass, world, AFTER_6)
+    world.items = [{"uid": "t", "summary": "Call mum when I get home after 7:30 pm"}]
+    await resync(hass, entry)
+    assert world.shown[-1]["message"] == "I'll remind you at 7:30 PM: Call mum"
+    world.items = [{"uid": "t", "summary": "Call mum when I get to the gym after 7:30 pm"}]
+    await resync(hass, entry)
+    assert world.cleared == ["nudge-t"] and len(world.shown) == 2
+
+
+async def test_already_there_not_for_leaving_or_other_days(hass, world, freezer):
+    on_day(freezer, 6, 16)  # Sunday
+    at_home(hass)
+    await setup(
+        hass,
+        world,
+        [
+            {"uid": "l", "summary": "Lock up when I leave home after 6 pm"},
+            {"uid": "w", "summary": "Call mum when I get home on weekdays after 6 pm"},
+            {"uid": "g", "summary": "Stretch when I get to the gym after 6 pm"},
+        ],
+    )
+    await later(hass, freezer, 121)
+    assert world.shown == []
+
+
+async def test_already_there_inside_the_window_follows_the_option(hass, world, freezer):
+    at_local(freezer, 19)
+    at_home(hass)
+    await setup(hass, world, AFTER_6)
     assert world.shown == []
 
 

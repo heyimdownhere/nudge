@@ -87,7 +87,7 @@ Settings → Devices & services → Nudge → **Configure**:
 - Quiet hours (default 10 PM–7 AM): repeats that come due then wait until the morning; urgent reminders still ring, and arriving somewhere always reminds you. Same start and end turns them off.
 - **Quiet hours for urgent reminders too** (off by default): turn it on and urgent repeats wait for the morning like the rest instead of ringing through the night.
 - **Also read these lists**: more to-do lists besides your main one (see Place to-do lists). Not set: every list named after a zone.
-- If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
+- If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away. With a time that is still to come ("when I get home after 6 pm", said at home at 4), Nudge tells you you're already home and reminds you at 6, either way.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
 

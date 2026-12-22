@@ -63,7 +63,7 @@ from .label_match import LabelMatch, find_label, match_label
 from .labels import CATEGORY, DEFAULT_CATEGORIES, PROJECT, Labels
 from .place_options import PlaceOptions
 from .problems import Problems
-from .parser import ListItem, Parsed, counts_now, match_zones, opens_today, parse, parse_list_item
+from .parser import ListItem, Parsed, clock_label, counts_now, match_zones, opens_today, parse, parse_list_item
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -405,12 +405,21 @@ class NudgeEngine:
             if not rem["zones"]:
                 if known is None or known["place"] != rem["place"]:
                     self.hass.async_create_task(self._ask_where(uid))
-            elif (known is None and self._already_there(rem)) or (
+            elif (
+                (known is None and self._already_there(rem))
+                # "... after 6 pm" said at home at 4 means today, whatever the option says.
+                or self._there_before_its_time(rem)
                 # Edited while you're there waiting for its time ("after 6" -> "after 5").
-                known is not None and "opens_at" in known and known["place"] == rem["place"]
-                and rem["event"] == "arrive" and self._is_there(rem)
+                or (
+                    known is not None and "opens_at" in known and known["place"] == rem["place"]
+                    and rem["event"] == "arrive" and self._is_there(rem)
+                )
             ):
                 self._arrived(uid, rem)
+            if known is not None and known.get("told"):
+                rem["told"] = True  # the notice is on the phone: update it, or take it off
+            if "opens_at" in rem and (known is None or "opens_at" not in known or known.get("told")):
+                self.hass.async_create_task(self._tell_already_there(uid))
 
         for uid in [u for u, r in self.reminders.items() if u not in open_uids and r.get("list", self.todo) not in unreadable]:
             await self._clear(uid)
@@ -428,6 +437,7 @@ class NudgeEngine:
                 self._asking_where.pop(rem["place"], None)
                 await self.async_clear_tag(f"nudge-zone-{uid}")
         self.claude.forget(open_uids)
+        await self._drop_stale_notices()
         self._save()
         await self._refresh_shown_lists()
         if ask_claude:
@@ -445,6 +455,14 @@ class NudgeEngine:
             return False
         state = self.hass.states.get(self.person)
         return state is not None and state.state in {self._zone_state(z) for z in rem["zones"]}
+
+    def _there_before_its_time(self, rem: dict[str, Any]) -> bool:
+        """Already in the place, and the reminder's time ("after 6 pm") begins later today."""
+        return (
+            rem["event"] == "arrive"
+            and self._is_there(rem)
+            and opens_today(dt_util.now(), rem.get("days"), rem.get("after", ""), rem.get("before", "")) is not None
+        )
 
     # Days and times ("... on weekdays after 6 pm"). Arriving or leaving counts only on those
     # days and in that window. Arriving earlier the same day is remembered ("opens_at"): the
@@ -528,6 +546,7 @@ class NudgeEngine:
             elif rem["event"] == "leave" and left and self._counts_now(rem):
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
+        await self._drop_stale_notices()
         self._save()
 
     @callback
@@ -784,6 +803,41 @@ class NudgeEngine:
             data["sticky"] = True
         title = f"📍 {where} {place}" + (f" · reminder {rem['count']}" if rem["count"] > 1 else "")
         await self._notify({"title": title, "message": rem["text"], "data": data})
+
+    async def _tell_already_there(self, uid: str) -> None:
+        """Say that a reminder made while you're there comes at its time, not on an arrival.
+        Same tag as the reminder itself, so that replaces it."""
+        rem = self.reminders.get(uid)
+        if not rem or rem["state"] != WAITING or "opens_at" not in rem:
+            return
+        rem["told"] = True
+        self._save()
+        there = "home" if rem["place"] == "home" else f"at {rem['place'].title()}"
+        await self._notify(
+            {
+                "title": f"📍 You're already {there}",
+                "message": f"I'll remind you at {clock_label(rem['after'])}: {rem['text']}",
+                "data": {
+                    "tag": f"nudge-{uid}",
+                    "channel": PRIORITY["normal"]["channel"],
+                    "importance": PRIORITY["normal"]["importance"],
+                    "vibrationPattern": PRIORITY["normal"]["vibration"],
+                    "ttl": 0,
+                    "priority": "high",
+                    "notification_icon": "mdi:map-marker-alert",
+                    **self._opens(f"item/{quote(uid, safe='')}"),
+                    "actions": [{"action": f"{ACTION_DONE}{uid}", "title": "✅ Done"}],
+                },
+            }
+        )
+
+    async def _drop_stale_notices(self) -> None:
+        """You left before the time came (or the task changed): "I'll remind you at 6" isn't true any more."""
+        for uid, rem in list(self.reminders.items()):
+            if rem.get("told") and "opens_at" not in rem:
+                del rem["told"]
+                if rem["state"] == WAITING:  # else the reminder itself has taken its place
+                    await self._clear(uid)
 
     def _next_repeat(self, when: datetime, rem: dict[str, Any]) -> datetime:
         """Move a repeat that falls in quiet hours to their end (urgent ones too only if the option says so)."""

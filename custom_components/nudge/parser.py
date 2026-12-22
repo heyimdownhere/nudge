@@ -263,15 +263,17 @@ def opens_today(now: datetime, days: list[int] | None = None, after: str = "", b
     return opens if opens > now else None
 
 
+def clock_label(t: str) -> str:
+    """"18:00" -> "6 PM", "20:30" -> "8:30 PM", "12:00" -> "noon"."""
+    if t in ("00:00", "12:00"):
+        return "midnight" if t == "00:00" else "noon"
+    hour, minute = int(t[:2]), t[3:]
+    return f"{hour % 12 or 12}{'' if minute == '00' else ':' + minute} {'PM' if hour >= 12 else 'AM'}"
+
+
 def time_label(after: str | None, before: str | None) -> str:
     """("18:00", "") -> "after 6 PM"; ("18:00", "20:30") -> "between 6 PM and 8:30 PM"; none -> ""."""
-
-    def say(t: str) -> str:
-        if t in ("00:00", "12:00"):
-            return "midnight" if t == "00:00" else "noon"
-        hour, minute = int(t[:2]), t[3:]
-        return f"{hour % 12 or 12}{'' if minute == '00' else ':' + minute} {'PM' if hour >= 12 else 'AM'}"
-
+    say = clock_label
     if after and before:
         return f"between {say(after)} and {say(before)}"
     return f"after {say(after)}" if after else f"before {say(before)}" if before else ""
