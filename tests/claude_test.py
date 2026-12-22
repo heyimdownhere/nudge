@@ -174,6 +174,13 @@ async def test_classify_request_and_answer(hass):
     assert claude_mod.to_parsed(answer).text == "Buy milk"
 
 
+def test_answer_with_a_time():
+    parsed = claude_mod.to_parsed({**reminder("call mum", "home"), "after": "18:00", "before": ""})
+    assert (parsed.after, parsed.before) == ("18:00", "")
+    odd = claude_mod.to_parsed({**reminder("call mum", "home"), "after": "6 pm", "before": "25:00"})
+    assert (odd.after, odd.before) == ("", "")  # not a time: no limit
+
+
 async def test_classify_errors(hass):
     req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     auth = anthropic.AuthenticationError("bad key", response=httpx.Response(401, request=req), body=None)

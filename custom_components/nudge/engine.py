@@ -63,7 +63,7 @@ from .label_match import LabelMatch, find_label, match_label
 from .labels import CATEGORY, DEFAULT_CATEGORIES, PROJECT, Labels
 from .place_options import PlaceOptions
 from .problems import Problems
-from .parser import ListItem, Parsed, match_zones, parse, parse_list_item
+from .parser import ListItem, Parsed, counts_now, match_zones, opens_today, parse, parse_list_item
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -156,6 +156,10 @@ class NudgeEngine:
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
+        # The same goes for a reminder waiting for its time ("after 6 pm") since you arrived.
+        for rem in self.reminders.values():
+            if "opens_at" in rem and self._where is not None and not self._is_there(rem):
+                del rem["opens_at"]
         # A list still waiting to show (HA restarted during the visit) keeps waiting,
         # unless the person has left that place meanwhile.
         for zone in [z for z in self.place_opts.visits if z != (self._where or "").lower()]:
@@ -311,6 +315,7 @@ class NudgeEngine:
                 and known.get("summary", summary) == summary
                 and known.get("title", reading.title) == reading.title  # a label added since can change it
                 and known.get("list", self.todo) == lst
+                and not self._reads_differently(known, reading.reminder)
             ):
                 if known.get("kind") != "list" and reading.reminder is None:
                     # Came from Claude: follow its current answer (re-asked after a prompt change).
@@ -322,6 +327,8 @@ class NudgeEngine:
                         await self._clear(uid)
                         del self.reminders[uid]
                         continue
+                    elif known["state"] == WAITING:  # it may know a time now ("after 6 pm")
+                        known.update(self._conditions(again))
                 if known["state"] == WAITING:  # zones may have been added or renamed since
                     if known.get("list_zone"):
                         known["zones"] = [known["list_zone"]] if known["list_zone"] in zones else []
@@ -388,15 +395,22 @@ class NudgeEngine:
                 "next_at": None,
                 "count": 0,
             }
-            if parsed.days:  # "... on weekdays": other days don't count
-                rem["days"] = list(parsed.days)
+            rem.update(self._conditions(parsed))
             self.reminders[uid] = rem
+            if known is not None and rem["zones"] and "suggestion" in known and known["place"] != rem["place"]:
+                # Its "Where is X?" was about a place it no longer names.
+                if self._asking_where.get(known["place"]) == uid:
+                    del self._asking_where[known["place"]]
+                await self.async_clear_tag(f"nudge-zone-{uid}")
             if not rem["zones"]:
                 if known is None or known["place"] != rem["place"]:
                     self.hass.async_create_task(self._ask_where(uid))
-            elif known is None and self._already_there(rem):
-                rem["state"] = FIRING
-                self.hass.async_create_task(self._fire(uid))
+            elif (known is None and self._already_there(rem)) or (
+                # Edited while you're there waiting for its time ("after 6" -> "after 5").
+                known is not None and "opens_at" in known and known["place"] == rem["place"]
+                and rem["event"] == "arrive" and self._is_there(rem)
+            ):
+                self._arrived(uid, rem)
 
         for uid in [u for u, r in self.reminders.items() if u not in open_uids and r.get("list", self.todo) not in unreadable]:
             await self._clear(uid)
@@ -427,16 +441,46 @@ class NudgeEngine:
 
     def _already_there(self, rem: dict[str, Any]) -> bool:
         """New arrive-reminder while already in the place, and the user wants it now."""
-        if rem["event"] != "arrive" or self.already_there != ALREADY_THERE_NOW or not self._on_day(rem):
+        if rem["event"] != "arrive" or self.already_there != ALREADY_THERE_NOW:
             return False
         state = self.hass.states.get(self.person)
         return state is not None and state.state in {self._zone_state(z) for z in rem["zones"]}
 
+    # Days and times ("... on weekdays after 6 pm"). Arriving or leaving counts only on those
+    # days and in that window. Arriving earlier the same day is remembered ("opens_at"): the
+    # reminder goes off when the window opens if you're still there. Leaving can't be.
+
     @staticmethod
-    def _on_day(rem: dict[str, Any]) -> bool:
-        """Today is one of the reminder's days ("... on weekdays"), or it names none."""
-        days = rem.get("days")
-        return not days or dt_util.now().weekday() in days
+    def _conditions(parsed: Parsed) -> dict[str, Any]:
+        """The days and times a title names, as kept in a reminder; only those it has."""
+        found = {"days": list(parsed.days), "after": parsed.after, "before": parsed.before}
+        return {k: v for k, v in found.items() if v}
+
+    def _reads_differently(self, known: dict[str, Any], parsed: Parsed | None) -> bool:
+        """The rules read this title better than the version that stored it did (an update
+        that learned times: "home after 6 pm" used to be the name of a place)."""
+        if parsed is None or known["state"] != WAITING or known.get("kind") == "list":
+            return False
+        old = {k: known[k] for k in ("days", "after", "before") if known.get(k)}
+        return (known["place"], known["event"], old) != (parsed.place, parsed.event, self._conditions(parsed))
+
+    @staticmethod
+    def _counts_now(rem: dict[str, Any]) -> bool:
+        return counts_now(dt_util.now(), rem.get("days"), rem.get("after", ""), rem.get("before", ""))
+
+    def _is_there(self, rem: dict[str, Any]) -> bool:
+        """The person is in one of the reminder's zones (or was, before a GPS dropout)."""
+        return self._where is not None and self._where in {self._zone_state(z) for z in rem["zones"]}
+
+    @callback
+    def _arrived(self, uid: str, rem: dict[str, Any]) -> None:
+        """At the place: remind now, or when its time comes later today, or not this time."""
+        rem.pop("opens_at", None)
+        if self._counts_now(rem):
+            rem["state"] = FIRING
+            self.hass.async_create_task(self._fire(uid))
+        elif opens := opens_today(dt_util.now(), rem.get("days"), rem.get("after", ""), rem.get("before", "")):
+            rem["opens_at"] = dt_util.as_utc(opens).isoformat()
 
     @callback
     def _on_todo_change(self, event: Event) -> None:
@@ -477,7 +521,11 @@ class NudgeEngine:
             names = {self._zone_state(z) for z in rem["zones"]}
             arrived = now_at in names and before not in names
             left = before in names and now_at not in names
-            if ((rem["event"] == "arrive" and arrived) or (rem["event"] == "leave" and left)) and self._on_day(rem):
+            if now_at not in names:
+                rem.pop("opens_at", None)  # left before its time came
+            if rem["event"] == "arrive" and arrived:
+                self._arrived(uid, rem)
+            elif rem["event"] == "leave" and left and self._counts_now(rem):
                 rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
         self._save()
@@ -492,6 +540,15 @@ class NudgeEngine:
                     self._save()
                     continue
                 rem["next_at"] = None  # _fire sets the next one; avoids double fires
+                self.hass.async_create_task(self._fire(uid))
+            elif (
+                rem["state"] == WAITING
+                and rem.get("opens_at")
+                and dt_util.parse_datetime(rem["opens_at"]) <= now
+                and self._is_there(rem)
+            ):  # arrived earlier, still there, and now it's time (you chose it: quiet hours don't hold it)
+                del rem["opens_at"]
+                rem["state"] = FIRING
                 self.hass.async_create_task(self._fire(uid))
         if self._where and self._list_due(self._where, now):
             self.hass.async_create_task(self._show_list_if_due(self._where, now))
@@ -1042,6 +1099,9 @@ class NudgeEngine:
                 await self._post_list(name)
             for rid, r in self.reminders.items():
                 if r.get("kind") != "list" and r["state"] == WAITING and r["event"] == "arrive" and r["place"] == place and r["zones"]:
+                    if r.get("after") or r.get("before"):
+                        self._arrived(rid, r)  # "... after 6 pm": then, if you're still there
+                        continue
                     r["state"] = FIRING
                     self.hass.async_create_task(self._fire(rid))
             self._save()
