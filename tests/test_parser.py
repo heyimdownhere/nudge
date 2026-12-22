@@ -4,6 +4,7 @@ import importlib.util
 import pathlib
 import sys
 import unittest
+from datetime import datetime
 
 _PATH = pathlib.Path(__file__).parents[1] / "custom_components" / "nudge" / "parser.py"
 _spec = importlib.util.spec_from_file_location("nudge_parser", _PATH)
@@ -127,6 +128,124 @@ class DaysTest(unittest.TestCase):
         self.assertEqual(label(()), "")
         self.assertEqual(label(None), "")
         self.assertEqual(label(range(7)), "")
+
+
+class TimesTest(unittest.TestCase):
+    """ "... when I get home after 6 pm": (text, place, after, before)."""
+
+    def times(self, title):
+        r = parser.parse(title)
+        self.assertIsNotNone(r, title)
+        return r.text, r.place, r.after, r.before
+
+    def test_at_the_end(self):
+        for said, after, before in (
+            ("after 6 pm", "18:00", ""),
+            ("after 6:30 p.m.", "18:30", ""),
+            ("after 18:00", "18:00", ""),
+            ("after six", "18:00", ""),
+            ("after 6 o'clock", "18:00", ""),
+            ("any time after 6pm", "18:00", ""),
+            ("not before 7 pm", "19:00", ""),
+            ("at 6 pm or later", "18:00", ""),
+            ("from 6 pm onwards", "18:00", ""),
+            (", but only if it's after 6 pm", "18:00", ""),
+            ("before 9 pm", "", "21:00"),
+            ("no later than 9 PM", "", "21:00"),
+            ("before noon", "", "12:00"),
+            ("before midnight", "", "00:00"),
+            ("between 6 and 8 pm", "18:00", "20:00"),
+            ("from 6 to 8:30pm", "18:00", "20:30"),
+            ("between 10 PM and 2 AM", "22:00", "02:00"),
+        ):
+            self.assertEqual(self.times(f"Buy milk when I get home {said}"), ("Buy milk", "home", after, before), said)
+
+    def test_no_am_or_pm(self):
+        self.assertEqual(self.times("Buy milk when I get home after 9")[2], "21:00")
+        self.assertEqual(self.times("Email Dave when I get to work before 9")[3], "09:00")
+        self.assertEqual(self.times("Bins out when I leave home before 8")[3], "08:00")
+        self.assertEqual(self.times("Buy milk when I leave work after 5")[2], "17:00")
+        self.assertEqual(self.times("Buy milk when I get home after 12")[2], "12:00")
+        self.assertEqual(self.times("Buy milk when I get home between 9 and 5")[2:], ("09:00", "17:00"))
+        self.assertEqual(self.times("Buy milk when I get home between 10 and 2 pm")[2:], ("10:00", "14:00"))
+        self.assertEqual(self.times("Buy milk when I get home between 10 pm and 2")[2:], ("22:00", "02:00"))
+        # The part of the day decides, wherever it was said.
+        self.assertEqual(self.times("Buy milk when I get home after 9 in the morning")[2], "09:00")
+        self.assertEqual(self.times("Buy milk when I get home this morning after 9")[2], "09:00")
+        self.assertEqual(self.times("Buy milk when I get home tonight after 9")[2], "21:00")
+        self.assertEqual(self.times("Swim bag when I get to the gym on Monday mornings before 9")[3], "09:00")
+
+    def test_with_days_and_priority(self):
+        for title in (
+            "Urgent: buy milk when I get home on weekdays after 6 pm",
+            "Buy milk when I get home after 6 pm on weekdays, urgent",
+            "Urgent: buy milk after 6 PM on weekdays when I get home",
+            "On weekdays after 6 pm, remind me to buy milk when I get home, urgent",
+            "Urgent: after 6 pm on weekdays, remind me to buy milk when arriving home",
+        ):
+            self.assertEqual(
+                parser.parse(title), parser.Parsed("Buy milk", "home", "arrive", "urgent", (0, 1, 2, 3, 4), "18:00"), title
+            )
+
+    def test_before_the_trigger_or_first(self):
+        self.assertEqual(self.times("Take pills after 8 pm when I get home"), ("Take pills", "home", "20:00", ""))
+        self.assertEqual(self.times("After 6 pm, remind me to call mum when I get home"), ("Call mum", "home", "18:00", ""))
+        # Part of the task: it stays in the text and doesn't hold the reminder back.
+        for text in ("Book a table after 8 pm", "Call the bank before 5 pm", "Ask about after 6", "Look after 2 kids"):
+            self.assertEqual(self.times(f"{text} when I get to work"), (text, "work", "", ""))
+
+    def test_not_a_time_window(self):
+        self.assertEqual(self.times("Buy jeans when I get to Forever 21"), ("Buy jeans", "forever 21", "", ""))
+        self.assertEqual(self.times("Buy jeans when I get to Forever 21 after 6 pm"), ("Buy jeans", "forever 21", "18:00", ""))
+        self.assertEqual(self.times("Buy mints when I get to After 8"), ("Buy mints", "after 8", "", ""))
+        # Ignored, as before: they mean "next time", and a limit could only delay or lose it.
+        for tail in ("tonight", "this evening", "this morning", "after work"):
+            self.assertEqual(self.times(f"Buy milk when I get home {tail}"), ("Buy milk", "home", "", ""))
+        for title in ("Call mum after 6 pm", "Call mum at 6", "Call mum between 6 and 8 pm", "Leave work after 6"):
+            self.assertIsNone(parser.parse(title), title)
+            self.assertIsNone(parser.parse_list_item(title), title)
+
+    def test_label(self):
+        label = parser.time_label
+        self.assertEqual(label("18:00", ""), "after 6 PM")
+        self.assertEqual(label("", "09:30"), "before 9:30 AM")
+        self.assertEqual(label("18:00", "00:00"), "between 6 PM and midnight")
+        self.assertEqual(label("12:00", None), "after noon")
+        self.assertEqual(label(None, None), "")
+
+    def test_counts_now(self):
+        def at(day, time):  # 5 = Friday 5 January 2024
+            return datetime.fromisoformat(f"2024-01-{day:02d}T{time}")
+
+        counts = parser.counts_now
+        self.assertTrue(counts(at(5, "03:00")))
+        self.assertFalse(counts(at(5, "17:59"), None, "18:00"))
+        self.assertTrue(counts(at(5, "18:00"), None, "18:00"))
+        self.assertTrue(counts(at(6, "00:30"), None, "18:00"))  # late the same evening
+        self.assertFalse(counts(at(6, "04:00"), None, "18:00"))
+        self.assertTrue(counts(at(5, "03:00"), None, "", "09:00"))
+        self.assertFalse(counts(at(5, "09:00"), None, "", "09:00"))
+        self.assertFalse(counts(at(5, "01:00"), None, "", "21:00"))
+        self.assertTrue(counts(at(5, "23:59"), None, "", "00:00"))
+        self.assertFalse(counts(at(5, "00:10"), None, "", "00:00"))
+        self.assertTrue(counts(at(5, "05:00"), None, "00:00"))
+        self.assertTrue(counts(at(5, "19:00"), None, "18:00", "20:00"))
+        self.assertFalse(counts(at(5, "20:00"), None, "18:00", "20:00"))
+        # After midnight it's still Friday's window
+        self.assertTrue(counts(at(6, "01:00"), [4], "22:00", "02:00"))
+        self.assertFalse(counts(at(5, "01:00"), [4], "22:00", "02:00"))
+        self.assertFalse(counts(at(6, "23:00"), [4], "22:00", "02:00"))
+        self.assertFalse(counts(at(6, "12:00"), [4]))
+
+    def test_opens_today(self):
+        now = datetime(2024, 1, 5, 16, 20, 5)
+        opens = parser.opens_today
+        self.assertEqual(opens(now, None, "18:00"), datetime(2024, 1, 5, 18))
+        self.assertEqual(opens(now, [4], "18:00", "20:00"), datetime(2024, 1, 5, 18))
+        self.assertIsNone(opens(now, [5], "18:00"))
+        self.assertIsNone(opens(now, None, "15:00", "16:00"))  # over for today
+        self.assertIsNone(opens(now, None, "", "09:00"))
+        self.assertIsNone(opens(now))
 
 
 class MatchZonesTest(unittest.TestCase):

@@ -890,7 +890,7 @@ class NudgePanel extends HTMLElement {
       ${extra.length ? `
         <div class="sec">In your list ${item.uids.length} times</div>
         <div class="opts"><button class="opt" data-merge><ha-icon icon="mdi:merge"></ha-icon>Merge into one</button></div>` : ""}`;
-    const sub = item.plain ? (due ? `Due: ${esc(due.text)}` : "No due date") : reminder ? `${item.when === "leave" ? "When you leave" : "When you get to"} ${esc(title(item.place))}` : `On ${esc(title(item.place))}'s list`;
+    const sub = item.plain ? (due ? `Due: ${esc(due.text)}` : "No due date") : reminder ? `${item.when === "leave" ? "When you leave" : "When you get to"} ${esc([title(item.place), item.days && `on ${item.days}`, item.time].filter(Boolean).join(" "))}` : `On ${esc(title(item.place))}'s list`;
     const { sheet, close } = this._sheet(item.text, sub, body);
     const dropExtra = async () => {
       for (const u of extra) {
@@ -1082,7 +1082,7 @@ class NudgePanel extends HTMLElement {
       .map((r) => {
         const busy = this._busy.has(r.uid);
         const trigger =
-          kind !== "waiting" ? "" : `<span class="when ${r.when}"><ha-icon icon="${r.when === "leave" ? "mdi:logout" : "mdi:login"}"></ha-icon>${r.when === "leave" ? "on leaving" : "on arrival"}${r.days ? `, ${esc(r.days)}` : ""}</span>`;
+          kind !== "waiting" ? "" : `<span class="when ${r.when}"><ha-icon icon="${r.when === "leave" ? "mdi:logout" : "mdi:login"}"></ha-icon>${esc(triggerLabel(r))}</span>`;
         return swipeable(r.uid, `
           <div class="row swipe-front ${busy ? "busy" : ""}">
             <button class="tick" title="Done" aria-label="Mark ${esc(r.text)} done" data-uid="${esc(r.uid)}" data-act="done" ${busy ? "disabled" : ""}><ha-icon icon="mdi:check"></ha-icon></button>
@@ -1111,6 +1111,13 @@ const LATE_SHOWN = 5; // overdue to-dos shown before "Show all"
 const OLD_DAYS = 60; // "Clear old" offers to-dos overdue longer than this
 const DELAYS = [0, 5, 10, 20, 30, 60]; // minutes there before a zone's list shows
 const MAX_TIMES = 6; // set times per zone (place_options.MAX_TIMES)
+
+// "on arrival, weekdays after 6 PM"; there already, waiting for its time: "after 6 PM, you're here".
+function triggerLabel(r) {
+  if (r.opens_at && r.time) return `${r.time}, you’re here`;
+  const limits = [r.days, r.time].filter(Boolean).join(" ");
+  return `${r.when === "leave" ? "on leaving" : "on arrival"}${limits ? `, ${limits}` : ""}`;
+}
 
 // Google Tasks due dates are days ("2026-12-12"): compare them as local calendar days.
 function parseDay(due) {

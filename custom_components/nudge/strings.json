@@ -59,6 +59,7 @@
           "zone_search_km": "Only places within this distance of home are suggested.",
           "zone_radius_m": "Radius of zones Nudge creates. 150 m suits a shop; make it bigger for a campus or a mall.",
           "refresh_seconds": "Home Assistant only fetches Google Tasks every 30 minutes on its own. Each fetch is one Google API call: 30 s (the minimum) is about 2,880 a day, well inside the free 50,000.",
+          "already_there": "A reminder with a later time (\"when I get home after 6 pm\", said at home at 4) comes at that time either way, and your phone says so.",
           "extra_lists": "Besides your main task list. A list named after a zone (Home, Work) counts as that zone's to-do list: everything on it shows up when you're there. Not set: every list named after a zone."
         }
       }

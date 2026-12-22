@@ -6,6 +6,7 @@ speaker:
 
   "Add batteries to my Costco list"      -> task "Batteries at Costco" (a place to-do)
   "Remind me to call Mike when I get to work" -> task "Call Mike when I get to work"
+  "Remind me to call Mike when I get home after 6 pm" -> the same, with its time window
   "What's on my Costco list?"            -> reads out what's still open there
   "Remind me to add a boss in moonbase" -> task "Add a boss in moonbase" (a project)
   "Add a boss to my moonbase list"      -> the same; "what's on my moonbase list?" reads it
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
-from .parser import canonical_place, days_label, match_zones
+from .parser import canonical_place, days_label, match_zones, time_label
 
 if TYPE_CHECKING:
     from .engine import NudgeEngine
@@ -113,7 +114,8 @@ class NudgeAssist:
         if reminder.event == "leave":
             where = "leave home" if reminder.place == "home" else f"leave {_say_place(reminder.place)}"
         on = f" on {days_label(reminder.days)}" if reminder.days else ""
-        return f"OK, I'll remind you to {what} when you {where}{on}."
+        time = f" {t}" if (t := time_label(reminder.after, reminder.before)) else ""
+        return f"OK, I'll remind you to {what} when you {where}{on}{time}."
 
     async def on_read(self, user_input: Any, result: Any) -> str:
         said = _slot(result, "place")

@@ -57,9 +57,17 @@ Plan and design notes: [docs/PLAN.md](docs/PLAN.md) · Site: https://heyimdownhe
 | "…when I get to **Tesco**" | Any zone with *Tesco* in its name. No zone yet? Nudge finds it for you (below) |
 | "…**next time I'm at** Costco" | Same as "when I get to" |
 | "…when I get to work **on weekdays**" / "…**at the weekend**" / "…**every Monday and Thursday**" / "…, **weekdays only**" | Only counts on those days: arriving on another day leaves it waiting. Also works first: "**On Mondays**, remind me to …" |
+| "…when I get home **after 6 pm**" / "…**before 9**" / "…**between 6 and 8 pm**" / "…on weekdays **after 6 pm**" | Only counts in that window (below). Also works first: "**After 6 pm**, remind me to …" |
 | "**Urgent**: …" / "…, **important**" / "…, **low priority**" | Sets the priority (below) |
 
 Reminders without a place ("call mum at 6") are left to Google as usual. Words after the place like "tonight" or "this morning" are ignored, and so is the part of the day in "on Thursday nights" (it means Thursdays). Days need a word like "on", "every", "at the" or "only", so a place called "TGI Fridays" stays a place. A phone briefly losing GPS (home → unavailable → home) does not count as leaving or arriving.
+
+**Times of day**
+- **Home before the window opens?** If you're still there when it does, Nudge reminds you then: home at 4 with "…when I get home after 6 pm" goes off at 6. If you leave again first, it waits for your next arrival. "…when I **leave** work after 5" only counts if you leave after 5.
+- "After 6 pm" runs until 4 AM, so getting in at half past midnight still counts (and still as Friday, for "on Fridays after 6 pm"). Arriving after "before 9" or "between 6 and 8" is over waits for another arrival.
+- **No am or pm?** 1 to 6 means the afternoon or evening. 7 to 11 is the morning when leaving home or getting to work or the train, and the evening otherwise. The Nudge screen and Assist's answer show how it was read.
+- A window that opens during quiet hours still reminds you, since you chose the time; the repeats wait for the morning.
+- "Take pills **after 8 pm** when I get home" works too, but other times said before the "when" stay part of the task: "Call the bank before 5 pm when I get to work" reminds you when you arrive.
 
 ## Priorities
 | Priority | Phone | Repeats until done |
@@ -79,7 +87,7 @@ Settings → Devices & services → Nudge → **Configure**:
 - Quiet hours (default 10 PM–7 AM): repeats that come due then wait until the morning; urgent reminders still ring, and arriving somewhere always reminds you. Same start and end turns them off.
 - **Quiet hours for urgent reminders too** (off by default): turn it on and urgent repeats wait for the morning like the rest instead of ringing through the night.
 - **Also read these lists**: more to-do lists besides your main one (see Place to-do lists). Not set: every list named after a zone.
-- If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away.
+- If you are already there when you make the reminder (say "when I get home" at home): wait for the next arrival (default) or remind right away. With a time that is still to come ("when I get home after 6 pm", said at home at 4), Nudge tells you you're already home and reminds you at 6, either way.
 
 Renaming a task in Google Tasks updates the reminder; removing the place from its title turns it back into a plain task.
 
@@ -119,6 +127,7 @@ Gemini is unreliable with lists ("add X to my Costco list" goes to Google Keep, 
 | "Add batteries to my Costco list" / "Put tea on the gym list" | Batteries at Costco | "Added batteries to your Costco list." |
 | "Remind me to call Mike when I get to work" | Call Mike when I get to work | "OK, I'll remind you to call Mike when you get to Work." |
 | "Remind me to email Dave when I get to work on weekdays" | Email Dave when I get to work on weekdays | "OK, I'll remind you to email Dave when you get to Work on weekdays." |
+| "Remind me to call mum when I get home after 6 pm" | Call mum when I get home after 6 pm | "OK, I'll remind you to call mum when you get home after 6 PM." |
 | "Remind me to get batteries at Costco" | Get batteries at Costco | "Added get batteries to your Costco list." |
 | "Remind me to add a dark mode in garden planner" / "Add a dark mode to my garden planner list" | Add a dark mode in garden planner | "OK, in garden-planner: add a dark mode." |
 | "What's on my Costco list?" / "… my garden planner list?" | (nothing) | "On your Costco list: batteries and paper towels." |
@@ -146,7 +155,7 @@ When a reminder names a place you have no zone for, Nudge searches **OpenStreetM
 - Privacy: the search sends the place name and a box around your home area to OpenStreetMap's Nominatim service; nothing else.
 
 ## Claude fallback (optional)
-The built-in rules always go first: free, instant and offline. When they can't read a task, Nudge **logs it as a rule miss**. If you have put an Anthropic API key in the options, it then **asks Claude Haiku**, the lowest-cost Claude model, whether the task is a location reminder and what the place is.
+The built-in rules always go first: free, instant and offline. When they can't read a task, Nudge **logs it as a rule miss**. If you have put an Anthropic API key in the options, it then **asks Claude Haiku**, the lowest-cost Claude model, whether the task is a location reminder, what the place is and whether it names a time ("after 6 pm").
 - Each wording is asked about **once**; the answer is remembered, and only a renamed task is asked again. Tasks with the same title (a repeating Google task leaves a copy each time) share one answer. A **daily cap** (default 100 calls) bounds the cost.
 - Cost: about **$0.0001 per task** (Haiku: $0.10 per million input tokens, $0.50 per million output tokens). The first run over an existing list of ~45 tasks costs well under a cent.
 - Everything is **logged**: each rule miss, Claude's answer with its token count and cost, and any error. The last 300 entries are kept across restarts and are in **Download diagnostics**. The last 10 are in the sensor's `recent_rule_misses` attribute, along with today's calls and cost. The Home Assistant log gets a **warning** whenever Claude finds a reminder the rules missed (so the rules can be improved) or a call fails.
@@ -183,7 +192,7 @@ Nudge adds a **Nudge** page to the Home Assistant sidebar (phone app too), no se
 It uses the same services anyone can call from an automation: `nudge.done`, `nudge.snooze` and `nudge.set_place` (uid, plus latitude and longitude), with the uid from the sensor below; `nudge.move_to_place` (a task's uid and a zone name, empty for none), `nudge.set_category` (uid and a category, empty for none) and `nudge.set_place_options` (zone, `delay_minutes`, `once_a_day`, `times` as a list of 24-hour times such as `["10:00", "14:00"]`, empty to clear). The map is OpenFreeMap's "Liberty" style (free, no key; OpenStreetMap data, looks much like Google Maps) and search is OpenStreetMap's Nominatim, both straight from your browser; MapLibre GL (BSD-3) ships inside the integration.
 
 ## Dashboard
-Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, priority, status: waiting / reminding / no zone). A Markdown card can show them:
+Each Nudge setup has a sensor, e.g. `sensor.nudge_superhome_reminders`: its state is the number of open location reminders, and its `reminders` attribute lists them (text, place, arrive/leave, days, time, priority, status: waiting / reminding / no zone). A Markdown card can show them:
 ```yaml
 type: markdown
 content: >

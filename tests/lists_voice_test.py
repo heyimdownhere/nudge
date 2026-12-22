@@ -146,6 +146,9 @@ async def test_voice_remind(hass, world, assist):
     assert await say(hass, "remind me to email Dave when I get to work on weekdays") == (
         "OK, I'll remind you to email Dave when you get to Work on weekdays."
     )
+    assert await say(hass, "remind me to call mum when I get home after 6 pm") == (
+        "OK, I'll remind you to call mum when you get home after 6 PM."
+    )
 
 
 async def test_voice_remind_without_place_adds_nothing(hass, world, assist):
