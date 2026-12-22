@@ -4,3 +4,4 @@ anthropic==0.125.0  # same version Home Assistant pins for its own Anthropic int
 gazetteer-matcher==1.1.0  # Assist sentence matching (voice tests), as pinned by HA 2026.10
 hassil==3.12.1
 home-assistant-intents==2026.10.6
+habluetooth==7.1.2  # as pinned by HA 2026.10: the harness patches a function newer ones dropped
