@@ -11,6 +11,22 @@ from datetime import datetime
 
 PRIORITIES = ("low", "normal", "high", "urgent")
 
+
+def capitalize(text: str) -> str:
+    """Only the first letter; str.capitalize would lower the rest."""
+    return text[:1].upper() + text[1:]
+
+
+def place_name(place: str) -> str:
+    """ "mom's house" -> "Mom's House" (title() would give "Mom'S House")."""
+    return " ".join(capitalize(w) for w in place.split())
+
+
+def join_words(words: list[str]) -> str:
+    """ "a", "a and b", "a, b and c"."""
+    return " and ".join([", ".join(words[:-1]), words[-1]] if len(words) > 1 else words)
+
+
 # Words that name the same place. The key is the canonical place; zones are
 # matched against the key and every synonym (see match_zones).
 PLACE_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -121,8 +137,7 @@ def days_label(days: tuple[int, ...] | list[int] | None) -> str:
         return "weekdays"
     if days == (5, 6):
         return "weekends"
-    names = [_DAY_NAMES[d].title() + "s" for d in days]
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return join_words([_DAY_NAMES[d].title() + "s" for d in days])
 
 
 # -- time of day ("…when I get home after 6 pm") --------------------------------
@@ -273,10 +288,9 @@ def clock_label(t: str) -> str:
 
 def time_label(after: str | None, before: str | None) -> str:
     """("18:00", "") -> "after 6 PM"; ("18:00", "20:30") -> "between 6 PM and 8:30 PM"; none -> ""."""
-    say = clock_label
     if after and before:
-        return f"between {say(after)} and {say(before)}"
-    return f"after {say(after)}" if after else f"before {say(before)}" if before else ""
+        return f"between {clock_label(after)} and {clock_label(before)}"
+    return f"after {clock_label(after)}" if after else f"before {clock_label(before)}" if before else ""
 
 
 def canonical_place(raw: str) -> str:
@@ -347,7 +361,7 @@ def parse(title: str) -> Parsed | None:
         return None
     place = canonical_place(raw_place)
     after, before = _window(window, hint, place, event) if window else ("", "")
-    return Parsed(text[0].upper() + text[1:], place, event, priority, days, after, before)
+    return Parsed(capitalize(text), place, event, priority, days, after, before)
 
 
 def _names_a_place(title: str) -> bool:
@@ -418,4 +432,4 @@ def parse_list_item(title: str) -> ListItem | None:
     text = re.sub(r"^(?:remind me to|remind me|reminder to|add)\s+", "", text, flags=re.IGNORECASE)
     if not text:
         return None
-    return ListItem(text=text[0].upper() + text[1:], place=canonical_place(place))
+    return ListItem(capitalize(text), canonical_place(place))

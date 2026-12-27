@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
-from .parser import PLACE_SYNONYMS
+from .parser import PLACE_SYNONYMS, capitalize
 
 MIN_SCORE = 0.82  # how alike two names must be (1 = the same); "fudge"/"nudge" is 0.8
 MIN_FUZZY_LENGTH = 5  # shorter names ("HA") must be said exactly
@@ -80,6 +80,5 @@ def match_label(title: str, groups: dict[str, dict[str, list[str]]]) -> LabelMat
     for text, said, name in candidates:
         found = find_label(name, groups) if text.strip(" ,") else None
         if found and (best is None or found[2] > best.score):
-            text = text.strip(" ,")
-            best = LabelMatch(text[0].upper() + text[1:], said.rstrip(".!?"), *found)
+            best = LabelMatch(capitalize(text.strip(" ,")), said.rstrip(".!?"), *found)
     return best

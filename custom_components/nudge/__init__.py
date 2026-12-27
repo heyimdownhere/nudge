@@ -23,35 +23,34 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-SERVICE_SCHEMA = vol.Schema({vol.Required("uid"): cv.string})
-PLACE_SCHEMA = SERVICE_SCHEMA.extend({vol.Required("latitude"): cv.latitude, vol.Required("longitude"): cv.longitude})
-# zone = the zone's name ("Costco", "home"); empty = no place (a plain task again)
-MOVE_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional("zone"): vol.Any(None, cv.string)})
-# category / project = a name ("Errands"; a new one is added to the choices); empty = none
-CATEGORY_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional(CATEGORY): vol.Any(None, cv.string)})
-PROJECT_SCHEMA = SERVICE_SCHEMA.extend({vol.Optional(PROJECT): vol.Any(None, cv.string)})
-LABEL_SCHEMA = vol.Schema({vol.Required("kind"): vol.In([PROJECT, CATEGORY]), vol.Required("name"): cv.string})
-# aliases = what else it's called when spoken; left out: unchanged, []: nothing else
-SAVE_LABEL_SCHEMA = LABEL_SCHEMA.extend({vol.Optional("aliases"): vol.All(cv.ensure_list, [cv.string])})
-PLACE_OPTIONS_SCHEMA = vol.Schema(
-    {
-        vol.Required("zone"): cv.string,
-        vol.Optional("delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_DELAY)),
-        vol.Optional("once_a_day"): cv.boolean,
-        # set times of day ("10:00") when the list shows again while there; [] clears them
-        vol.Optional("times"): vol.All(cv.ensure_list, [cv.time], vol.Length(max=MAX_TIMES)),
-    }
-)
+VOICE_OWNER = f"{DOMAIN}_voice_owner"  # hass.data key: the setup whose engine answers Assist
+
+UID = {vol.Required("uid"): cv.string}
+NAME_OR_NONE = vol.Any(None, cv.string)
+LABEL = {vol.Required("kind"): vol.In([PROJECT, CATEGORY]), vol.Required("name"): cv.string}
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     """Services used by the Nudge screen (and by anyone's own automations)."""
 
+    def engines() -> list[NudgeEngine]:
+        if not (found := list(hass.data.get(DOMAIN, {}).values())):
+            raise ServiceValidationError("Nudge isn't set up")
+        return found
+
     def engine_with(uid: str) -> NudgeEngine:
-        for key, engine in hass.data.get(DOMAIN, {}).items():
-            if not key.startswith("_") and uid in engine.reminders:
+        """The setup with this open reminder."""
+        for engine in hass.data.get(DOMAIN, {}).values():
+            if uid in engine.reminders:
                 return engine
         raise ServiceValidationError(f"No open Nudge reminder with id {uid} (already done?)")
+
+    async def engine_with_task(uid: str) -> NudgeEngine:
+        """The setup with this open task: a reminder or a plain to-do."""
+        for engine in engines():
+            if uid in engine.reminders or await engine.async_find_task(uid) is not None:
+                return engine
+        raise ServiceValidationError(f"No open task with id {uid} (already done?)")
 
     async def done(call: ServiceCall) -> None:
         uid = call.data["uid"]
@@ -68,36 +67,21 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         await engine_with(uid).async_set_place(uid, call.data["latitude"], call.data["longitude"])
         _LOGGER.info("Place for reminder %s picked on the map", uid)
 
-    def engines() -> list[NudgeEngine]:
-        found = [e for k, e in hass.data.get(DOMAIN, {}).items() if not k.startswith("_")]
-        if not found:
-            raise ServiceValidationError("Nudge isn't set up")
-        return found
-
     async def move_to_place(call: ServiceCall) -> None:
-        uid, zone = call.data["uid"], call.data.get("zone") or None
-        for engine in engines():
-            if uid in engine.reminders or await engine.async_find_task(uid) is not None:
-                try:
-                    await engine.async_move_to_place(uid, zone)
-                except ValueError as err:
-                    raise ServiceValidationError(str(err)) from err
-                return
-        raise ServiceValidationError(f"No open task with id {uid} (already done?)")
-
-    async def pick_label(kind: str, call: ServiceCall) -> None:
         uid = call.data["uid"]
-        for engine in engines():
-            if uid in engine.reminders or await engine.async_find_task(uid) is not None:
-                await engine.async_pick_label(kind, uid, call.data.get(kind))
-                return
-        raise ServiceValidationError(f"No open task with id {uid} (already done?)")
+        engine = await engine_with_task(uid)
+        try:
+            await engine.async_move_to_place(uid, call.data.get("zone"))
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
 
     async def set_category(call: ServiceCall) -> None:
-        await pick_label(CATEGORY, call)
+        uid = call.data["uid"]
+        (await engine_with_task(uid)).pick_label(CATEGORY, uid, call.data.get(CATEGORY))
 
     async def set_project(call: ServiceCall) -> None:
-        await pick_label(PROJECT, call)
+        uid = call.data["uid"]
+        (await engine_with_task(uid)).pick_label(PROJECT, uid, call.data.get(PROJECT))
 
     async def save_label(call: ServiceCall) -> None:
         for engine in engines():
@@ -114,24 +98,40 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
                 raise ServiceValidationError(str(err)) from err
 
     async def set_place_options(call: ServiceCall) -> None:
+        times = call.data.get("times")
         for engine in engines():
-            times = call.data.get("times")
-            await engine.async_set_place_options(
+            engine.set_place_options(
                 call.data["zone"],
                 call.data.get("delay_minutes"),
                 call.data.get("once_a_day"),
                 None if times is None else [t.strftime("%H:%M") for t in times],
             )
 
-    hass.services.async_register(DOMAIN, "done", done, SERVICE_SCHEMA)
-    hass.services.async_register(DOMAIN, "snooze", snooze, SERVICE_SCHEMA)
-    hass.services.async_register(DOMAIN, "set_place", set_place, PLACE_SCHEMA)
-    hass.services.async_register(DOMAIN, "move_to_place", move_to_place, MOVE_SCHEMA)
-    hass.services.async_register(DOMAIN, "set_place_options", set_place_options, PLACE_OPTIONS_SCHEMA)
-    hass.services.async_register(DOMAIN, "set_category", set_category, CATEGORY_SCHEMA)
-    hass.services.async_register(DOMAIN, "set_project", set_project, PROJECT_SCHEMA)
-    hass.services.async_register(DOMAIN, "save_label", save_label, SAVE_LABEL_SCHEMA)
-    hass.services.async_register(DOMAIN, "delete_label", delete_label, LABEL_SCHEMA)
+    services = {
+        "done": (done, UID),
+        "snooze": (snooze, UID),
+        "set_place": (set_place, {**UID, vol.Required("latitude"): cv.latitude, vol.Required("longitude"): cv.longitude}),
+        # zone = the zone's name ("Costco", "home"); empty = no place (a plain task again)
+        "move_to_place": (move_to_place, {**UID, vol.Optional("zone"): NAME_OR_NONE}),
+        "set_place_options": (
+            set_place_options,
+            {
+                vol.Required("zone"): cv.string,
+                vol.Optional("delay_minutes"): vol.All(vol.Coerce(int), vol.Range(min=0, max=MAX_DELAY)),
+                vol.Optional("once_a_day"): cv.boolean,
+                # set times of day ("10:00") when the list shows again while there; [] clears them
+                vol.Optional("times"): vol.All(cv.ensure_list, [cv.time], vol.Length(max=MAX_TIMES)),
+            },
+        ),
+        # a name ("Errands"; a new one is added to the choices); empty = none
+        "set_category": (set_category, {**UID, vol.Optional(CATEGORY): NAME_OR_NONE}),
+        "set_project": (set_project, {**UID, vol.Optional(PROJECT): NAME_OR_NONE}),
+        # aliases = what else it's called when spoken; left out: unchanged, []: nothing else
+        "save_label": (save_label, {**LABEL, vol.Optional("aliases"): vol.All(cv.ensure_list, [cv.string])}),
+        "delete_label": (delete_label, LABEL),
+    }
+    for name, (handler, fields) in services.items():
+        hass.services.async_register(DOMAIN, name, handler, vol.Schema(fields))
     return True
 
 
@@ -144,14 +144,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await panel.async_register(hass, (await async_get_integration(hass, DOMAIN)).version or "0")
     except Exception as err:
         _LOGGER.warning("Couldn't add the Nudge screen to the sidebar: %s", err, exc_info=True)
-    # Voice sentences for Assist: registered by the first Nudge setup only, so two
-    # setups don't both answer "add X to my Costco list".
-    voice = hass.data[DOMAIN].setdefault("_voice_owner", entry.entry_id)
-    if voice == entry.entry_id and (undo := assist.async_register(hass, engine)):
-        entry.async_on_unload(undo)
+    # Only the first setup teaches Assist its sentences, so two setups don't both answer
+    # "add X to my Costco list".
+    if hass.data.setdefault(VOICE_OWNER, entry.entry_id) == entry.entry_id and (undo := assist.async_register(hass, engine)):
 
         def release_voice() -> None:  # must return None: HA runs whatever is returned
-            hass.data[DOMAIN].pop("_voice_owner", None)
+            undo()
+            hass.data.pop(VOICE_OWNER, None)
 
         entry.async_on_unload(release_voice)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
@@ -168,6 +167,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine: NudgeEngine | None = hass.data[DOMAIN].pop(entry.entry_id, None)
     if engine is not None:
         await engine.async_stop()
-    if not any(not key.startswith("_") for key in hass.data[DOMAIN]):
+    if not hass.data[DOMAIN]:
         panel.async_unregister(hass)  # last setup gone: take the screen out of the sidebar
     return True

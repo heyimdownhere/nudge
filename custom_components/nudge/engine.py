@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import quote
@@ -15,6 +15,8 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import places
+from .claude import ClaudeFallback
 from .const import (
     ACTION_DONE,
     ACTION_LIST_DONE,
@@ -22,7 +24,6 @@ from .const import (
     ACTION_SNOOZE,
     ACTION_ZONE_HERE,
     ACTION_ZONE_USE,
-    ALREADY_THERE_NEXT,
     ALREADY_THERE_NOW,
     COMPLETE_RETRIES,
     CONF_ALREADY_THERE,
@@ -32,38 +33,43 @@ from .const import (
     CONF_EXTRA_LISTS,
     CONF_NOTIFY,
     CONF_PERSON,
-    CONF_REFRESH_SECONDS,
     CONF_QUIET_END,
-    CONF_QUIET_URGENT,
     CONF_QUIET_START,
+    CONF_QUIET_URGENT,
+    CONF_REFRESH_SECONDS,
     CONF_SNOOZE,
+    CONF_TODO,
     CONF_ZONE_RADIUS,
     CONF_ZONE_SEARCH_KM,
-    CONF_TODO,
-    DEFAULT_CLAUDE_CAP,
-    DEFAULT_QUIET_END,
-    DEFAULT_REFRESH_SECONDS,
-    DEFAULT_QUIET_START,
-    DEFAULT_SNOOZE,
-    DEFAULT_ZONE_RADIUS,
-    DEFAULT_ZONE_SEARCH_KM,
     DOMAIN,
     LIST_LATER_MINUTES,
     MIN_REFRESH_SECONDS,
-    PRIORITY,
+    OPTION_DEFAULTS,
     PANEL_URL,
+    PRIORITY,
     RECLEAR_AFTER,
+    REPEATING,
     RESYNC,
     TICK,
     conf_repeat,
 )
-from . import places
-from .claude import ClaudeFallback
 from .label_match import LabelMatch, find_label, match_label
 from .labels import CATEGORY, DEFAULT_CATEGORIES, PROJECT, Labels
+from .parser import (
+    ListItem,
+    Parsed,
+    capitalize,
+    clock_label,
+    counts_now,
+    join_words,
+    match_zones,
+    opens_today,
+    parse,
+    parse_list_item,
+    place_name,
+)
 from .place_options import PlaceOptions
 from .problems import Problems
-from .parser import ListItem, Parsed, clock_label, counts_now, match_zones, opens_today, parse, parse_list_item
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -75,9 +81,15 @@ WAITING = "waiting"  # waiting to arrive at / leave the place
 FIRING = "firing"  # triggered; nagging until done
 
 
-def _place_name(place: str) -> str:
-    """\"mom's house\" -> \"Mom's House\" (title() would give \"Mom'S House\")."""
-    return " ".join(w[:1].upper() + w[1:] for w in place.split())
+def _limits(rem: dict[str, Any]) -> tuple[list[int] | None, str, str]:
+    """A reminder's days and time window, as counts_now and opens_today take them."""
+    return rem.get("days"), rem.get("after", ""), rem.get("before", "")
+
+
+def _conditions(parsed: Parsed) -> dict[str, Any]:
+    """The days and times a title names, as kept in a reminder; only those it has."""
+    found = {"days": list(parsed.days), "after": parsed.after, "before": parsed.before}
+    return {k: v for k, v in found.items() if v}
 
 
 @dataclass(frozen=True)
@@ -100,26 +112,21 @@ class NudgeEngine:
         self.todo: str = entry.data[CONF_TODO]  # the main list: quick add and voice go here
         self.person: str = entry.data[CONF_PERSON]
         self.notify: str = entry.data[CONF_NOTIFY]
-        opts = entry.options
-        # Extra lists read too; not set = every list named after a zone (see async_start).
-        self._extra_option: list[str] | None = opts.get(CONF_EXTRA_LISTS)
+        opts = {**OPTION_DEFAULTS, **entry.options}
+        # Extra lists read too; None = every list named after a zone.
+        self._extra_option: list[str] | None = opts[CONF_EXTRA_LISTS]
         self.lists: list[str] = [self.todo]
         self._lists_unsub = None  # state listener on self.lists
-        # Minutes between repeats per priority; 0 = remind once. Low never repeats.
-        self.repeat: dict[str, int] = {
-            p: (0 if p == "low" else int(opts.get(conf_repeat(p), cfg["repeat"]))) for p, cfg in PRIORITY.items()
-        }
-        self.snooze = timedelta(minutes=int(opts.get(CONF_SNOOZE, DEFAULT_SNOOZE)) or DEFAULT_SNOOZE)
-        self.already_there: str = opts.get(CONF_ALREADY_THERE, ALREADY_THERE_NEXT)
-        self.quiet = (
-            dt_util.parse_time(opts.get(CONF_QUIET_START, DEFAULT_QUIET_START)),
-            dt_util.parse_time(opts.get(CONF_QUIET_END, DEFAULT_QUIET_END)),
-        )
-        self.quiet_urgent: bool = bool(opts.get(CONF_QUIET_URGENT, False))
-        self.refresh = timedelta(seconds=max(MIN_REFRESH_SECONDS, int(opts.get(CONF_REFRESH_SECONDS, DEFAULT_REFRESH_SECONDS))))
-        self.auto_zones: bool = bool(opts.get(CONF_AUTO_ZONES, True))
-        self.zone_search_km = float(opts.get(CONF_ZONE_SEARCH_KM, DEFAULT_ZONE_SEARCH_KM))
-        self.zone_radius = float(opts.get(CONF_ZONE_RADIUS, DEFAULT_ZONE_RADIUS))
+        # Minutes between repeats per priority; 0 = remind once.
+        self.repeat: dict[str, int] = {"low": 0, **{p: int(opts[conf_repeat(p)]) for p in REPEATING}}
+        self.snooze = timedelta(minutes=int(opts[CONF_SNOOZE]) or OPTION_DEFAULTS[CONF_SNOOZE])
+        self.already_there: str = opts[CONF_ALREADY_THERE]
+        self.quiet = (dt_util.parse_time(opts[CONF_QUIET_START]), dt_util.parse_time(opts[CONF_QUIET_END]))
+        self.quiet_urgent: bool = bool(opts[CONF_QUIET_URGENT])
+        self.refresh = timedelta(seconds=max(MIN_REFRESH_SECONDS, int(opts[CONF_REFRESH_SECONDS])))
+        self.auto_zones: bool = bool(opts[CONF_AUTO_ZONES])
+        self.zone_search_km = float(opts[CONF_ZONE_SEARCH_KM])
+        self.zone_radius = float(opts[CONF_ZONE_RADIUS])
         self._list_shown: dict[str, set[str]] = {}  # zone name -> list items in its notification
         self.place_opts = PlaceOptions(hass, entry.entry_id)  # when each zone's list shows
         # Projects come first: a name that is both means the project.
@@ -130,14 +137,13 @@ class NudgeEngine:
         self.said_labels: dict[str, LabelMatch] = {}  # task uid -> the label its title names
         self._finishing: set[str] = set()  # being ticked off in their list right now
         self._cleared_at: dict[str, datetime] = {}  # notification tag -> last taken off the phone
-        self._asking_where: dict[str, str] = {}
-        self._making_zone: set[str] = set()  # places whose zone is being created right now  # place -> uid whose notification asks about it
+        self._asking_where: dict[str, str] = {}  # place -> uid whose notification asks about it
+        self._making_zone: set[str] = set()  # places whose zone is being created right now
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
-        self.claude = ClaudeFallback(
-            hass, entry.entry_id, opts.get(CONF_CLAUDE_KEY, ""), int(opts.get(CONF_CLAUDE_CAP, DEFAULT_CLAUDE_CAP))
-        )
         self.problems = Problems(self)
-        self.claude.problems = self.problems
+        self.claude = ClaudeFallback(
+            hass, entry.entry_id, opts[CONF_CLAUDE_KEY], int(opts[CONF_CLAUDE_CAP]), self.problems
+        )
         self.reminders: dict[str, dict[str, Any]] = {}
         self._unsubs: list = []
         self._last_sync: datetime | None = None
@@ -156,12 +162,11 @@ class NudgeEngine:
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
-        # The same goes for a reminder waiting for its time ("after 6 pm") since you arrived.
+        # Left while Home Assistant was off: a reminder waiting for its time ("after 6 pm") and
+        # a list still waiting to show are dropped. Still there: they keep waiting.
         for rem in self.reminders.values():
             if "opens_at" in rem and self._where is not None and not self._is_there(rem):
                 del rem["opens_at"]
-        # A list still waiting to show (HA restarted during the visit) keeps waiting,
-        # unless the person has left that place meanwhile.
         for zone in [z for z in self.place_opts.visits if z != (self._where or "").lower()]:
             del self.place_opts.visits[zone]
         self._unsubs = [
@@ -198,14 +203,17 @@ class NudgeEngine:
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
-        for listener in self._listeners:
-            listener()
+        self.update_listeners()
 
     @callback
     def async_add_listener(self, listener) -> Any:
         """Call listener() whenever the reminders change. Returns a remover."""
         self._listeners.append(listener)
         return lambda: self._listeners.remove(listener)
+
+    def update_listeners(self) -> None:
+        for listener in self._listeners:
+            listener()
 
     # -- task list -------------------------------------------------------
 
@@ -302,135 +310,28 @@ class NudgeEngine:
         list_zones = {lst: self.list_zone(lst) for lst in self.lists if lst != self.todo}
         ask_claude: list[tuple[str, str]] = []
         said_labels: dict[str, LabelMatch] = {}
-
         for lst, item in found:
             uid, summary = item["uid"], item.get("summary", "")
-            known = self.reminders.get(uid)
-            zone_id = list_zones.get(lst)
             reading = self.read_title(summary)
             if reading.label:
                 said_labels[uid] = reading.label
-            if (
-                known is not None
-                and known.get("summary", summary) == summary
-                and known.get("title", reading.title) == reading.title  # a label added since can change it
-                and known.get("list", self.todo) == lst
-                and not self._reads_differently(known, reading.reminder)
-            ):
-                if known.get("kind") != "list" and reading.reminder is None:
-                    # Came from Claude: follow its current answer (re-asked after a prompt change).
-                    answered, again = self.claude.lookup(uid, summary)
-                    if not answered:
-                        if self.claude.rule_miss(uid, summary):
-                            ask_claude.append((uid, summary))
-                    elif again is None:  # now read as a plain to-do: stop reminding
-                        await self._clear(uid)
-                        del self.reminders[uid]
-                        continue
-                    elif known["state"] == WAITING:  # it may know a time now ("after 6 pm")
-                        known.update(self._conditions(again))
-                if known["state"] == WAITING:  # zones may have been added or renamed since
-                    if known.get("list_zone"):
-                        known["zones"] = [known["list_zone"]] if known["list_zone"] in zones else []
-                    else:
-                        known["zones"] = match_zones(known["place"], zones)
-                continue
-            # New, or renamed: (re)parse the title. Rules first; if they can't read it,
-            # an earlier Claude answer, else ask Claude (logged).
-            parsed, item = reading.reminder, reading.list_item
-            if item is None and parsed is None and zone_id:
-                # Any task on the "Home" list is a Home to-do: exactly that zone
-                # (match_zones("work") would also take "Mike's Work").
-                place = "home" if zone_id == "zone.home" else zones[zone_id].lower()
-                text = reading.title.strip()
-                item = ListItem(text=text[:1].upper() + text[1:], place=place)
-            if item is not None:  # "Batteries at Costco": on Costco's list
-                if known is not None and known.get("kind") != "list":
-                    await self._clear(uid)  # was a reminder before the rename
-                on_zone_list = zone_id is not None and item.place == ("home" if zone_id == "zone.home" else zones[zone_id].lower())
-                self.reminders[uid] = {
-                    "kind": "list",
-                    "list": lst,
-                    "summary": summary,
-                    "title": reading.title,
-                    "text": reading.full_text(item.text),
-                    "place": item.place,
-                    "event": "arrive",
-                    "priority": "normal",
-                    "zones": [zone_id] if on_zone_list else match_zones(item.place, zones),
-                    "state": WAITING,
-                    "next_at": None,
-                    "count": 0,
-                }
-                if on_zone_list:
-                    self.reminders[uid]["list_zone"] = zone_id
-                if not self.reminders[uid]["zones"] and (known is None or known["place"] != item.place):
-                    self.hass.async_create_task(self._ask_where(uid))
-                continue
-            if parsed is None and reading.label is None:  # (a task for a project is understood)
-                answered, parsed = self.claude.lookup(uid, summary)
-                if not answered and self.claude.rule_miss(uid, summary):
-                    ask_claude.append((uid, summary))
-            if parsed is None:
-                if known is not None:  # edited into a plain task: stop reminding
-                    await self._clear(uid)
-                    del self.reminders[uid]
-                continue  # not a location reminder: Google handles it
-            if known is not None and known["state"] == FIRING:
-                # Already nagging: keep going, just show the new text and priority.
-                known.update(
-                    summary=summary, title=reading.title, text=reading.full_text(parsed.text), priority=parsed.priority
-                )
-                continue
-            rem = {
-                "list": lst,
-                "summary": summary,
-                "title": reading.title,
-                "text": reading.full_text(parsed.text),
-                "place": parsed.place,
-                "event": parsed.event,
-                "priority": parsed.priority,
-                "zones": match_zones(parsed.place, zones),
-                "state": WAITING,
-                "next_at": None,
-                "count": 0,
-            }
-            rem.update(self._conditions(parsed))
-            self.reminders[uid] = rem
-            if known is not None and rem["zones"] and "suggestion" in known and known["place"] != rem["place"]:
-                # Its "Where is X?" was about a place it no longer names.
-                if self._asking_where.get(known["place"]) == uid:
-                    del self._asking_where[known["place"]]
-                await self.async_clear_tag(f"nudge-zone-{uid}")
-            if not rem["zones"]:
-                if known is None or known["place"] != rem["place"]:
-                    self.hass.async_create_task(self._ask_where(uid))
-            elif (
-                (known is None and self._already_there(rem))
-                # "... after 6 pm" said at home at 4 means today, whatever the option says.
-                or self._there_before_its_time(rem)
-                # Edited while you're there waiting for its time ("after 6" -> "after 5").
-                or (
-                    known is not None and "opens_at" in known and known["place"] == rem["place"]
-                    and rem["event"] == "arrive" and self._is_there(rem)
-                )
-            ):
-                self._arrived(uid, rem)
-            if known is not None and known.get("told"):
-                rem["told"] = True  # the notice is on the phone: update it, or take it off
-            if "opens_at" in rem and (known is None or "opens_at" not in known or known.get("told")):
-                self.hass.async_create_task(self._tell_already_there(uid))
+            known = self.reminders.get(uid)
+            if known is not None and self._same_task(known, lst, summary, reading):
+                understood = await self._sync_known(uid, known, summary, reading, zones)
+            else:
+                understood = await self._sync_new(uid, known, lst, summary, reading, zones, list_zones.get(lst))
+            if not understood and self.claude.rule_miss(uid, summary):
+                ask_claude.append((uid, summary))
 
         for uid in [u for u, r in self.reminders.items() if u not in open_uids and r.get("list", self.todo) not in unreadable]:
-            await self._clear(uid)
-            del self.reminders[uid]
+            await self._drop(uid)
         self.said_labels = said_labels
         if not unreadable:
             for labels in self.labels.values():
                 labels.forget(open_uids)
         # A "Where is X?" question whose place has a zone now (answered, or a zone added by
-        # hand): take it off the phone. Sent again here (the sync right after the zone is made, or the first one after a
-        # restart), so a clear that never reached the phone (seen 2026-12-12) gets a second try.
+        # hand): take it off the phone. For one just answered this is the second clear: the first
+        # one doesn't always reach the phone.
         for uid, rem in self.reminders.items():
             if rem["zones"] and "suggestion" in rem:
                 del rem["suggestion"]
@@ -443,11 +344,114 @@ class NudgeEngine:
         if ask_claude:
             self.hass.async_create_task(self._ask_claude(ask_claude))
 
+    def _same_task(self, known: dict[str, Any], lst: str, summary: str, reading: Reading) -> bool:
+        """The task still says, and is read as, what's stored."""
+        return (
+            known.get("summary", summary) == summary
+            and known.get("title", reading.title) == reading.title  # a label added since can change it
+            and known.get("list", self.todo) == lst
+            and not self._reads_differently(known, reading.reminder)
+        )
+
+    async def _sync_known(
+        self, uid: str, known: dict[str, Any], summary: str, reading: Reading, zones: dict[str, str]
+    ) -> bool:
+        """An unchanged task: follow Claude's answer and the zones. False if Claude has to be asked."""
+        answered = True
+        if known.get("kind") != "list" and reading.reminder is None:
+            # Came from Claude: follow its current answer (re-asked after a prompt change).
+            answered, again = self.claude.lookup(uid, summary)
+            if answered and again is None:  # now read as a plain to-do: stop reminding
+                await self._drop(uid)
+                return True
+            if again and known["state"] == WAITING:  # it may know a time now ("after 6 pm")
+                known.update(_conditions(again))
+        if known["state"] == WAITING:  # zones may have been added or renamed since
+            if zone_id := known.get("list_zone"):
+                known["zones"] = [zone_id] if zone_id in zones else []
+            else:
+                known["zones"] = match_zones(known["place"], zones)
+        return answered
+
+    async def _sync_new(
+        self, uid: str, known: dict[str, Any] | None, lst: str, summary: str, reading: Reading,
+        zones: dict[str, str], zone_id: str | None,
+    ) -> bool:
+        """A new task, or one renamed or moved (known: what it was). The rules go first, then an
+        earlier answer from Claude. False if Claude has to be asked. zone_id: the list's own zone."""
+        parsed, item = reading.reminder, reading.list_item
+        zone_place = zone_id and ("home" if zone_id == "zone.home" else zones[zone_id].lower())
+        if item is None and parsed is None and zone_place:  # anything on the "Home" list is a Home to-do
+            item = ListItem(capitalize(reading.title.strip()), zone_place)
+        understood = True
+        if item is not None:
+            parsed = Parsed(item.text, item.place, "arrive", "normal")
+        elif parsed is None and reading.label is None:  # (a task for a project is understood)
+            understood, parsed = self.claude.lookup(uid, summary)
+        if parsed is None:  # not a location reminder: Google handles it
+            if known is not None:  # edited into a plain task: stop reminding
+                await self._drop(uid)
+            return understood
+        text = reading.full_text(parsed.text)
+        if item is None and known is not None and known["state"] == FIRING:
+            # Already nagging: keep going, just show the new text and priority.
+            known.update(summary=summary, title=reading.title, text=text, priority=parsed.priority)
+            return True
+        rem = {
+            "list": lst,
+            "summary": summary,
+            "title": reading.title,
+            "text": text,
+            "place": parsed.place,
+            "event": parsed.event,
+            "priority": parsed.priority,
+            "zones": match_zones(parsed.place, zones),
+            "state": WAITING,
+            "next_at": None,
+            "count": 0,
+            **_conditions(parsed),
+        }
+        if item is not None:  # "Batteries at Costco": on Costco's list
+            rem["kind"] = "list"
+            if known is not None and known.get("kind") != "list":
+                await self._clear(uid)  # was a reminder before the rename
+            if item.place == zone_place:  # exactly that zone: match_zones("work") also takes "Mike's Work"
+                rem["zones"] = [zone_id]
+                rem["list_zone"] = zone_id
+        self.reminders[uid] = rem
+        moved = known is None or known["place"] != rem["place"]
+        if not rem["zones"]:
+            if moved:
+                self.hass.async_create_task(self._ask_where(uid))
+        elif item is None:
+            await self._place_reminder(uid, rem, known, moved)
+        if item is None:
+            if known is not None and known.get("told"):
+                rem["told"] = True  # the notice is on the phone: update it, or take it off
+            if "opens_at" in rem and (known is None or "opens_at" not in known or known.get("told")):
+                self.hass.async_create_task(self._tell_already_there(uid))
+        return True
+
+    async def _place_reminder(self, uid: str, rem: dict[str, Any], known: dict[str, Any] | None, moved: bool) -> None:
+        """A new or edited reminder whose place has a zone: you may be there already."""
+        if known is not None and moved and "suggestion" in known:
+            # Its "Where is X?" was about a place it no longer names.
+            if self._asking_where.get(known["place"]) == uid:
+                del self._asking_where[known["place"]]
+            await self.async_clear_tag(f"nudge-zone-{uid}")
+        if (
+            (known is None and self._already_there(rem))
+            # "... after 6 pm" said at home at 4 means today, whatever the option says.
+            or self._there_before_its_time(rem)
+            # Edited while you're there waiting for its time ("after 6" -> "after 5").
+            or (not moved and "opens_at" in known and rem["event"] == "arrive" and self._is_there(rem))
+        ):
+            self._arrived(uid, rem)
+
     async def _ask_claude(self, todo: list[tuple[str, str]]) -> None:
         if await self.claude.async_ask(todo):
             await self.async_sync()  # pick up what Claude found
-            for listener in self._listeners:
-                listener()
+            self.update_listeners()
 
     def _already_there(self, rem: dict[str, Any]) -> bool:
         """New arrive-reminder while already in the place, and the user wants it now."""
@@ -461,18 +465,12 @@ class NudgeEngine:
         return (
             rem["event"] == "arrive"
             and self._is_there(rem)
-            and opens_today(dt_util.now(), rem.get("days"), rem.get("after", ""), rem.get("before", "")) is not None
+            and opens_today(dt_util.now(), *_limits(rem)) is not None
         )
 
     # Days and times ("... on weekdays after 6 pm"). Arriving or leaving counts only on those
     # days and in that window. Arriving earlier the same day is remembered ("opens_at"): the
     # reminder goes off when the window opens if you're still there. Leaving can't be.
-
-    @staticmethod
-    def _conditions(parsed: Parsed) -> dict[str, Any]:
-        """The days and times a title names, as kept in a reminder; only those it has."""
-        found = {"days": list(parsed.days), "after": parsed.after, "before": parsed.before}
-        return {k: v for k, v in found.items() if v}
 
     def _reads_differently(self, known: dict[str, Any], parsed: Parsed | None) -> bool:
         """The rules read this title better than the version that stored it did (an update
@@ -480,11 +478,7 @@ class NudgeEngine:
         if parsed is None or known["state"] != WAITING or known.get("kind") == "list":
             return False
         old = {k: known[k] for k in ("days", "after", "before") if known.get(k)}
-        return (known["place"], known["event"], old) != (parsed.place, parsed.event, self._conditions(parsed))
-
-    @staticmethod
-    def _counts_now(rem: dict[str, Any]) -> bool:
-        return counts_now(dt_util.now(), rem.get("days"), rem.get("after", ""), rem.get("before", ""))
+        return (known["place"], known["event"], old) != (parsed.place, parsed.event, _conditions(parsed))
 
     def _is_there(self, rem: dict[str, Any]) -> bool:
         """The person is in one of the reminder's zones (or was, before a GPS dropout)."""
@@ -494,11 +488,16 @@ class NudgeEngine:
     def _arrived(self, uid: str, rem: dict[str, Any]) -> None:
         """At the place: remind now, or when its time comes later today, or not this time."""
         rem.pop("opens_at", None)
-        if self._counts_now(rem):
-            rem["state"] = FIRING
-            self.hass.async_create_task(self._fire(uid))
-        elif opens := opens_today(dt_util.now(), rem.get("days"), rem.get("after", ""), rem.get("before", "")):
+        if counts_now(dt_util.now(), *_limits(rem)):
+            self._start(uid)
+        elif opens := opens_today(dt_util.now(), *_limits(rem)):
             rem["opens_at"] = dt_util.as_utc(opens).isoformat()
+
+    @callback
+    def _start(self, uid: str) -> None:
+        """Remind now, and keep at it until done."""
+        self.reminders[uid]["state"] = FIRING
+        self.hass.async_create_task(self._fire(uid))
 
     @callback
     def _on_todo_change(self, event: Event) -> None:
@@ -543,9 +542,8 @@ class NudgeEngine:
                 rem.pop("opens_at", None)  # left before its time came
             if rem["event"] == "arrive" and arrived:
                 self._arrived(uid, rem)
-            elif rem["event"] == "leave" and left and self._counts_now(rem):
-                rem["state"] = FIRING
-                self.hass.async_create_task(self._fire(uid))
+            elif rem["event"] == "leave" and left and counts_now(dt_util.now(), *_limits(rem)):
+                self._start(uid)
         await self._drop_stale_notices()
         self._save()
 
@@ -567,17 +565,15 @@ class NudgeEngine:
                 and self._is_there(rem)
             ):  # arrived earlier, still there, and now it's time (you chose it: quiet hours don't hold it)
                 del rem["opens_at"]
-                rem["state"] = FIRING
-                self.hass.async_create_task(self._fire(uid))
+                self._start(uid)
         if self._where and self._list_due(self._where, now):
             self.hass.async_create_task(self._show_list_if_due(self._where, now))
         if self._where and self.place_opts.slot_due(self._where, dt_util.as_local(now)):
             self.place_opts.mark_slot(self._where, dt_util.as_local(now))  # now, so the next tick skips it
             self.hass.async_create_task(self._show_list_at_set_time(self._where, now))
-        # The todo entity only changes state when its open count does, so also
-        # re-read it now and then (catches edits and renames), and now and then
-        # have Google fetched again (refresh_seconds option). The 2 s slack keeps a
-        # 30 s setting on every 30 s tick instead of every other one.
+        # The todo entity only changes state when its open count does, so edits and renames
+        # need a re-read now and then. The 2 s slack keeps a 30 s refresh setting on every
+        # 30 s tick instead of every other one.
         if self._last_refresh is None or now - self._last_refresh >= self.refresh - timedelta(seconds=2):
             self.hass.async_create_task(self.async_refresh())
         elif self._last_sync is None or now - self._last_sync >= RESYNC:
@@ -598,43 +594,39 @@ class NudgeEngine:
 
     @callback
     def _on_action(self, event: Event) -> None:
-        action: str = event.data.get("action", "")
-        if action.startswith(ACTION_DONE):
-            self.hass.async_create_task(self.async_done(action.removeprefix(ACTION_DONE)))
-        elif action.startswith(ACTION_LIST_DONE):
-            self.hass.async_create_task(self.async_list_done(action.removeprefix(ACTION_LIST_DONE)))
-        elif action.startswith(ACTION_LIST_LATER):
-            self.hass.async_create_task(self.async_list_later(action.removeprefix(ACTION_LIST_LATER)))
-        elif action.startswith(ACTION_ZONE_USE):
-            self.hass.async_create_task(self._zone_from_search(action.removeprefix(ACTION_ZONE_USE)))
-        elif action.startswith(ACTION_ZONE_HERE):
-            self.hass.async_create_task(self._zone_here(action.removeprefix(ACTION_ZONE_HERE)))
-        elif action.startswith(ACTION_SNOOZE):
-            self.hass.async_create_task(self.async_snooze(action.removeprefix(ACTION_SNOOZE)))
+        handlers = {
+            ACTION_DONE: self.async_done,
+            ACTION_SNOOZE: self.async_snooze,
+            ACTION_LIST_DONE: self.async_list_done,
+            ACTION_LIST_LATER: self.async_list_later,
+            ACTION_ZONE_USE: self._zone_from_search,
+            ACTION_ZONE_HERE: self._zone_here,
+        }
+        name, sep, target = event.data.get("action", "").partition("::")  # "NUDGE_DONE::<uid>"
+        if handler := handlers.get(name + sep):
+            self.hass.async_create_task(handler(target))
 
-    async def async_snooze(self, uid: str) -> bool:
-        """Remind again after the snooze time (and take it off the phone till then). False if unknown."""
+    async def async_snooze(self, uid: str) -> None:
+        """Remind again after the snooze time (and take it off the phone till then)."""
         rem = self.reminders.get(uid)
         if not rem:
             await self._reclear(f"nudge-{uid}")
-            return False
+            return
         rem["state"] = FIRING
         rem["next_at"] = (dt_util.utcnow() + self.snooze).isoformat()
         self._save()
         await self._clear(uid)
-        return True
 
-    async def async_done(self, uid: str) -> bool:
-        """Tick a reminder off here, on the phone and in its task list. False if unknown."""
+    async def async_done(self, uid: str) -> None:
+        """Tick a reminder off here, on the phone and in its task list."""
         if uid not in self.reminders:
             await self._reclear(f"nudge-{uid}")
-            return False
+            return
         rem = self.reminders.pop(uid)
         self._finishing.add(uid)
         self._save()
         await self._clear(uid)
         await self._complete({uid: rem})
-        return True
 
     async def _complete(self, rems: dict[str, dict[str, Any]]) -> None:
         """Tick tasks off in their lists, one at a time, trying again if a list doesn't answer.
@@ -656,7 +648,7 @@ class NudgeEngine:
         if failed:
             self.reminders.update(failed)
             self._save()
-            tasks = ", ".join(f"\u201c{rem['text']}\u201d" for rem in failed.values())
+            tasks = ", ".join(f"“{rem['text']}”" for rem in failed.values())
             self.problems.report(
                 "complete", f"Couldn't tick off {tasks} in your task list, so it's still open. Try again in a minute.", notify=True
             )
@@ -684,10 +676,10 @@ class NudgeEngine:
                     return item.get("summary", ""), lst
         return None
 
-    async def async_move_to_place(self, uid: str, zone_name: str | None) -> str:
+    async def async_move_to_place(self, uid: str, zone_name: str | None) -> None:
         """Give a task a zone by renaming it "<task> at <zone>" in the list, so it goes on
         that zone's to-do list (Google Tasks stays the one place it lives). No zone: back
-        to a plain task. Returns the new title; ValueError if Nudge wouldn't read it so."""
+        to a plain task. ValueError if Nudge wouldn't read the new title so."""
         rem = self.reminders.get(uid)
         if rem is not None and rem.get("kind") != "list":
             raise ValueError(f"“{rem['summary']}” is a reminder; change its place in the task itself")
@@ -716,16 +708,12 @@ class NudgeEngine:
         )
         _LOGGER.info("Task %s renamed to %r (%s)", uid, new, f"to-do at {zone_name}" if zone_name else "no place")
         await self.async_sync()
-        return new
 
-    async def async_pick_label(self, kind: str, uid: str, name: str | None) -> str | None:
-        """Put a task in a project or category ("" or None: none). ValueError if it isn't open."""
-        if uid not in self.reminders and await self.async_find_task(uid) is None:
-            raise ValueError(f"No open task with id {uid}")
+    def pick_label(self, kind: str, uid: str, name: str | None) -> None:
+        """Put an open task in a project or category ("" or None: none)."""
         result = self.labels[kind].pick(uid, name)
         _LOGGER.info("Task %s: %s %s", uid, kind, result or "none")
         self._save()  # the screen shows it
-        return result
 
     async def async_save_label(self, kind: str, name: str, aliases: list[str] | None) -> None:
         """Add a project or category, or change what else it's called; then re-read the titles."""
@@ -776,7 +764,6 @@ class NudgeEngine:
         rem = self.reminders.get(uid)
         if not rem:
             return
-        cfg = PRIORITY[rem["priority"]]
         repeat = self.repeat[rem["priority"]]
         rem["count"] += 1
         rem["next_at"] = self._next_repeat(dt_util.utcnow() + timedelta(minutes=repeat), rem).isoformat() if repeat else None
@@ -784,7 +771,12 @@ class NudgeEngine:
 
         where = "Arrived at" if rem["event"] == "arrive" else "Leaving"
         place = "home" if rem["place"] == "home" else rem["place"].title()
-        snooze_min = int(self.snooze.total_seconds() // 60)
+        title = f"📍 {where} {place}" + (f" · reminder {rem['count']}" if rem["count"] > 1 else "")
+        snooze = {"action": f"{ACTION_SNOOZE}{uid}", "title": f"⏰ {int(self.snooze.total_seconds() // 60)} min"}
+        await self._notify_reminder(uid, title, rem["text"], rem["priority"], snooze)
+
+    async def _notify_reminder(self, uid: str, title: str, message: str, priority: str, *buttons: dict[str, str]) -> None:
+        cfg = PRIORITY[priority]
         data: dict[str, Any] = {
             "tag": f"nudge-{uid}",
             "channel": cfg["channel"],
@@ -794,15 +786,11 @@ class NudgeEngine:
             "priority": "high",
             "notification_icon": "mdi:map-marker-alert",
             **self._opens(f"item/{quote(uid, safe='')}"),
-            "actions": [
-                {"action": f"{ACTION_DONE}{uid}", "title": "✅ Done"},
-                {"action": f"{ACTION_SNOOZE}{uid}", "title": f"⏰ {snooze_min} min"},
-            ],
+            "actions": [{"action": f"{ACTION_DONE}{uid}", "title": "✅ Done"}, *buttons],
         }
-        if rem["priority"] == "urgent":
+        if priority == "urgent":
             data["sticky"] = True
-        title = f"📍 {where} {place}" + (f" · reminder {rem['count']}" if rem["count"] > 1 else "")
-        await self._notify({"title": title, "message": rem["text"], "data": data})
+        await self._notify({"title": title, "message": message, "data": data})
 
     async def _tell_already_there(self, uid: str) -> None:
         """Say that a reminder made while you're there comes at its time, not on an arrival.
@@ -813,23 +801,8 @@ class NudgeEngine:
         rem["told"] = True
         self._save()
         there = "home" if rem["place"] == "home" else f"at {rem['place'].title()}"
-        await self._notify(
-            {
-                "title": f"📍 You're already {there}",
-                "message": f"I'll remind you at {clock_label(rem['after'])}: {rem['text']}",
-                "data": {
-                    "tag": f"nudge-{uid}",
-                    "channel": PRIORITY["normal"]["channel"],
-                    "importance": PRIORITY["normal"]["importance"],
-                    "vibrationPattern": PRIORITY["normal"]["vibration"],
-                    "ttl": 0,
-                    "priority": "high",
-                    "notification_icon": "mdi:map-marker-alert",
-                    **self._opens(f"item/{quote(uid, safe='')}"),
-                    "actions": [{"action": f"{ACTION_DONE}{uid}", "title": "✅ Done"}],
-                },
-            }
-        )
+        message = f"I'll remind you at {clock_label(rem['after'])}: {rem['text']}"
+        await self._notify_reminder(uid, f"📍 You're already {there}", message, "normal")
 
     async def _drop_stale_notices(self) -> None:
         """You left before the time came (or the task changed): "I'll remind you at 6" isn't true any more."""
@@ -932,9 +905,7 @@ class NudgeEngine:
         names = {self._zone_state(z) for z in self._zones()}
         return {name: self.place_opts.get(name) for name in sorted(names) if name}
 
-    async def async_set_place_options(
-        self, zone_name: str, delay: int | None, daily: bool | None, times: list[str] | None = None
-    ) -> dict[str, Any]:
+    def set_place_options(self, zone_name: str, delay: int | None, daily: bool | None, times: list[str] | None = None) -> None:
         current = self.place_opts.set(zone_name, delay, daily, times)
         self.place_opts.mark_slot(zone_name, dt_util.now())  # a time already past today waits for tomorrow
         _LOGGER.info(
@@ -942,7 +913,6 @@ class NudgeEngine:
             zone_name, current["delay"], current["daily"], ", ".join(current["times"]) or "none",
         )
         self._save()  # the screen shows the new timing
-        return current
 
     async def _post_list(self, zone_name: str, silent: bool = False) -> None:
         """One notification per visit with everything still on that place's list."""
@@ -1030,7 +1000,7 @@ class NudgeEngine:
                     found=found.label if found else None,
                     distance=places.miles(found.distance_m) if found else None,
                 )
-        rem["suggestion"] = found.as_dict() if found else None
+        rem["suggestion"] = asdict(found) if found else None
         self._save()
         await self._post_where(uid)
 
@@ -1045,10 +1015,9 @@ class NudgeEngine:
         waiting = [rem["text"]] + [
             r["text"] for u, r in self.reminders.items() if u != uid and r["place"] == place and not r["zones"]
         ]
-        quoted = [f"\u201c{t}\u201d" for t in waiting]
-        tasks = quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+        tasks = join_words([f"“{t}”" for t in waiting])
         found = places.Found(**rem["suggestion"]) if rem.get("suggestion") else None
-        name = _place_name(place)
+        name = place_name(place)
         actions = [{"action": f"{ACTION_ZONE_HERE}{uid}", "title": "📍 I'm here now"}]
         data: dict[str, Any] = {
             "tag": f"nudge-zone-{uid}",
@@ -1060,13 +1029,13 @@ class NudgeEngine:
         if found:
             message = (
                 f"For {tasks}. Closest match: {found.label}, {places.miles(found.distance_m)} "
-                f"from home. Save it as the \u201c{name}\u201d zone? Or pick the spot on the map."
+                f"from home. Save it as the “{name}” zone? Or pick the spot on the map."
             )
             actions.insert(0, {"action": f"{ACTION_ZONE_USE}{uid}", "title": "✅ Use it"})
         else:
             message = (
-                f"For {tasks}: couldn't find \u201c{place}\u201d near home. "
-                f"Pick it on the map, or tap \u201cI'm here now\u201d when you're there."
+                f"For {tasks}: couldn't find “{place}” near home. "
+                f"Pick it on the map, or tap “I'm here now” when you're there."
             )
         # Opens the Nudge screen in the app with the map up for this place (the guess
         # pre-pinned). A URI button sends nothing back, so the question stays up to
@@ -1083,12 +1052,9 @@ class NudgeEngine:
         s = rem["suggestion"]
         await self._make_zone(uid, s["latitude"], s["longitude"], how=f"OpenStreetMap: {s['label']}")
 
-    async def async_set_place(self, uid: str, lat: float, lon: float) -> bool:
+    async def async_set_place(self, uid: str, lat: float, lon: float) -> None:
         """A spot picked on the Nudge screen's map: save it as the zone for this reminder's place."""
-        if uid not in self.reminders:
-            return False
         await self._make_zone(uid, lat, lon, how="the spot picked on the map")
-        return True
 
     async def _zone_here(self, uid: str) -> None:
         rem = self.reminders.get(uid)
@@ -1131,11 +1097,11 @@ class NudgeEngine:
         self, uid: str, rem: dict[str, Any], place: str, lat: float, lon: float, how: str, fire_now: bool
     ) -> None:
         try:
-            name = await places.async_create_zone(self.hass, _place_name(place), lat, lon, self.zone_radius)
+            name = await places.async_create_zone(self.hass, place_name(place), lat, lon, self.zone_radius)
         except places.ZoneError as err:
             self.claude.record(event="zone_error", place=place, error=str(err))
             self.problems.report(
-                "zone_create", f"Couldn't create the \u201c{_place_name(place)}\u201d zone: {err}", notify=True
+                "zone_create", f"Couldn't create the “{place_name(place)}” zone: {err}", notify=True
             )
             return
         self.problems.resolved("zone_create")
@@ -1155,14 +1121,13 @@ class NudgeEngine:
                 if r.get("kind") != "list" and r["state"] == WAITING and r["event"] == "arrive" and r["place"] == place and r["zones"]:
                     if r.get("after") or r.get("before"):
                         self._arrived(rid, r)  # "... after 6 pm": then, if you're still there
-                        continue
-                    r["state"] = FIRING
-                    self.hass.async_create_task(self._fire(rid))
+                    else:
+                        self._start(rid)
             self._save()
         await self._notify(
             {
-                "title": f"📍 Saved the \u201c{name}\u201d zone",
-                "message": f"From {how}. Move or delete it any time in Settings \u2192 Areas, labels & zones \u2192 Zones.",
+                "title": f"📍 Saved the “{name}” zone",
+                "message": f"From {how}. Move or delete it any time in Settings → Areas, labels & zones → Zones.",
                 "data": {"tag": f"nudge-zone-{uid}-saved", "channel": PRIORITY["low"]["channel"]},
             }
         )
@@ -1176,6 +1141,11 @@ class NudgeEngine:
     async def _clear(self, uid: str) -> None:
         await self.async_clear_tag(f"nudge-{uid}")
 
+    async def _drop(self, uid: str) -> None:
+        """Stop reminding: off the phone and forgotten."""
+        await self._clear(uid)
+        del self.reminders[uid]
+
     async def async_clear_tag(self, tag: str) -> None:
         """Take a notification off the phone, right away even if the phone is asleep."""
         now = dt_util.utcnow()
@@ -1184,8 +1154,7 @@ class NudgeEngine:
         await self._notify({"message": "clear_notification", "data": {"tag": tag, "ttl": 0, "priority": "high"}})
 
     async def _reclear(self, tag: str) -> None:
-        """A button was tapped on a popup that should be gone: the clear never reached the phone
-        (2026-12-19: Done tapped 8 times in 75 minutes on a task the first tap had finished)."""
+        """A button was tapped on a popup that should be gone: the clear never reached the phone."""
         at = self._cleared_at.get(tag)
         if at is None or dt_util.utcnow() - at >= RECLEAR_AFTER:
             _LOGGER.info("Button tapped on %s, which is already done: taking it off the phone again", tag)

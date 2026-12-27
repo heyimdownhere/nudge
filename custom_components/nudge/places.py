@@ -1,27 +1,19 @@
 """Auto zones: find a place on OpenStreetMap near home, or save where the person is.
 
-When a reminder names a place with no zone ("when I get to Costco"), Nudge searches
-OpenStreetMap (Nominatim, free) inside a box around home, picks the closest match
-and asks on the phone: "Use it?" / "I'm here now". Either button creates a normal
-Home Assistant zone, which can be moved or deleted later in Settings -> Zones.
-Nominatim's usage policy: at most one request a second and an identifying
-User-Agent; Nudge sends one search per new place and caches the result.
+Nominatim's usage policy: at most one request a second, and an identifying User-Agent.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 import math
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.util.location import distance
-
-_LOGGER = logging.getLogger(__name__)
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 USER_AGENT = "Nudge-HomeAssistant (+https://github.com/heyimdownhere/nudge)"
@@ -36,9 +28,6 @@ class Found:
     latitude: float
     longitude: float
     distance_m: float  # from home
-
-    def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
 
 
 def miles(meters: float) -> str:
@@ -80,19 +69,16 @@ async def async_find(hass: HomeAssistant, query: str, home_lat: float, home_lon:
             resp = await session.get(NOMINATIM_URL, params=params, headers={"User-Agent": USER_AGENT})
             resp.raise_for_status()
             hits = await resp.json()
-    best: Found | None = None
+    found: list[Found] = []
     for hit in hits or []:
         try:
             lat, lon = float(hit["lat"]), float(hit["lon"])
         except (KeyError, TypeError, ValueError):
             continue
         meters = distance(home_lat, home_lon, lat, lon) or 0.0
-        if meters > radius_km * 1000:
-            continue
-        cand = Found(hit.get("name") or query, _label(hit), lat, lon, meters)
-        if best is None or _rank(cand, query) < _rank(best, query):
-            best = cand
-    return best
+        if meters <= radius_km * 1000:
+            found.append(Found(hit.get("name") or query, _label(hit), lat, lon, meters))
+    return min(found, key=lambda f: _rank(f, query), default=None)
 
 
 def _rank(found: Found, query: str) -> tuple[bool, float]:
@@ -107,9 +93,7 @@ def zone_collection(hass: HomeAssistant) -> Any:
     ZoneData holding it as .storage_collection. Both are handled.
     """
     data = hass.data.get("zone")
-    if data is not None and hasattr(data, "storage_collection"):
-        return data.storage_collection
-    return data
+    return getattr(data, "storage_collection", data)
 
 
 class ZoneError(Exception):
@@ -119,7 +103,7 @@ class ZoneError(Exception):
 async def async_create_zone(hass: HomeAssistant, name: str, latitude: float, longitude: float, radius: float) -> str:
     """Create a normal zone and return its name. Raises ZoneError if it can't."""
     collection = zone_collection(hass)
-    if collection is None or not hasattr(collection, "async_create_item"):
+    if not hasattr(collection, "async_create_item"):
         found = type(hass.data.get("zone")).__name__
         raise ZoneError(f"Home Assistant's zone list wasn't where Nudge looks (found {found})")
     taken = {s.name.lower() for s in hass.states.async_all("zone")}

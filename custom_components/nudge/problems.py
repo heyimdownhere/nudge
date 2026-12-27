@@ -1,12 +1,10 @@
 """Problems: every error or warning Nudge hits goes to three places.
 
-1. Home Assistant's log, as a WARNING: at most once an hour per kind of problem, with
-   how many times it happened since, so a repeating problem doesn't flood the log
-   (a real phone delivered one tap 8 times, giving 22 identical warnings).
+1. Home Assistant's log, as a warning: at most once an hour per kind of problem, with
+   how many times it happened since (one tap can arrive 8 times).
 2. Nudge's own log (Download diagnostics, and the sensor's `problems` attribute).
 3. The phone, for problems that change what the person sees ("couldn't create the
-   Costco zone", "can't read Google Tasks"), once until the problem is resolved,
-   so nothing fails silently.
+   Costco zone"), once until the problem is resolved.
 """
 
 from __future__ import annotations
@@ -16,6 +14,8 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
+
+from .const import PRIORITY
 
 if TYPE_CHECKING:
     from .engine import NudgeEngine
@@ -53,7 +53,7 @@ class Problems:
                 event="problem", kind=kind, message=message, error=(str(exc) or type(exc).__name__) if exc else None
             )
             self._last_logged[kind] = now
-            self._changed()
+            self.engine.update_listeners()
         else:
             self._repeats[kind] = self._repeats.get(kind, 0) + 1
         due = notify or (notify_after is not None and now - self._since[kind] >= notify_after)
@@ -73,17 +73,10 @@ class Problems:
         text = message or f"Resolved: {kind}"
         _LOGGER.info("%s", text)
         self.engine.claude.record(event="problem_resolved", kind=kind, message=text)
-        self._changed()
+        self.engine.update_listeners()
         if was_notified:
             self.engine.hass.async_create_task(self.engine.async_clear_tag(f"nudge-problem-{kind}"))
 
-    def _changed(self) -> None:
-        """Refresh the sensor (its `problems` attribute)."""
-        for listener in self.engine._listeners:
-            listener()
-
     async def _tell_phone(self, kind: str, message: str) -> None:
-        from .const import PRIORITY
-
         data: dict[str, Any] = {"tag": f"nudge-problem-{kind}", "channel": PRIORITY["low"]["channel"]}
         await self.engine._notify({"title": "⚠️ Nudge", "message": message, "data": data}, report=False)
