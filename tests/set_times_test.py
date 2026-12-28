@@ -3,16 +3,12 @@ while the person is there, so to-dos come up without arriving anew."""
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 import pytest
 import voluptuous as vol
 
 from homeassistant.util import dt as dt_util
 
-from custom_components.nudge.const import DOMAIN
-
-from place_todos_test import HOME_TODO, lists, move, setup
+from nudge_common import call, lists, move, sensor, setup, start
 
 
 def at(hour, minute=0):
@@ -26,8 +22,7 @@ async def tick_at(hass, eng, hour, minute=0):
 
 
 async def set_times(hass, zone, times):
-    await hass.services.async_call(DOMAIN, "set_place_options", {"zone": zone, "times": times}, blocking=True)
-    await hass.async_block_till_done()
+    await call(hass, "set_place_options", zone=zone, times=times)
 
 
 @pytest.fixture
@@ -36,8 +31,11 @@ def morning(freezer):
     return freezer
 
 
+HOME_TODO = [{"uid": "d", "summary": "Fix the squeaky door at home"}]
+
+
 async def test_list_shows_again_at_each_set_time(hass, world, morning):
-    _, eng = await setup(hass, world, HOME_TODO)
+    eng = await start(hass, world, HOME_TODO)
     await set_times(hass, "home", ["14:00", "10:00"])
     assert eng.place_opts.get("home")["times"] == ["10:00", "14:00"]  # sorted
     await move(hass, "home")
@@ -55,7 +53,7 @@ async def test_list_shows_again_at_each_set_time(hass, world, morning):
 
 
 async def test_not_there_or_nothing_on_the_list_sends_nothing(hass, world, morning):
-    _, eng = await setup(hass, world, [{"uid": "g", "summary": "Batteries at the gym"}])
+    eng = await start(hass, world, [{"uid": "g", "summary": "Batteries at the gym"}])
     await set_times(hass, "home", ["10:00"])
     await set_times(hass, "Gym", ["10:00"])
     await move(hass, "home")  # at home, but home's list is empty
@@ -68,7 +66,7 @@ async def test_not_there_or_nothing_on_the_list_sends_nothing(hass, world, morni
 
 
 async def test_arriving_after_a_set_time_does_not_add_a_second_list(hass, world, morning):
-    _, eng = await setup(hass, world, [{"uid": "g", "summary": "Batteries at the gym"}])
+    eng = await start(hass, world, [{"uid": "g", "summary": "Batteries at the gym"}])
     await set_times(hass, "Gym", ["08:00"])
     morning.move_to(at(8, 10))
     await move(hass, "Gym")  # shops: shown on arrival
@@ -78,7 +76,7 @@ async def test_arriving_after_a_set_time_does_not_add_a_second_list(hass, world,
 
 
 async def test_a_time_already_past_when_set_waits_for_tomorrow(hass, world, morning):
-    _, eng = await setup(hass, world, HOME_TODO)
+    eng = await start(hass, world, HOME_TODO)
     await move(hass, "home")
     await tick_at(hass, eng, 8, 25)
     morning.move_to(at(9, 0))
@@ -88,7 +86,7 @@ async def test_a_time_already_past_when_set_waits_for_tomorrow(hass, world, morn
 
 
 async def test_missed_by_a_restart_shows_within_half_an_hour_only(hass, world, morning):
-    _, eng = await setup(hass, world, HOME_TODO)
+    eng = await start(hass, world, HOME_TODO)
     await move(hass, "home")
     await tick_at(hass, eng, 8, 25)
     await set_times(hass, "home", ["10:00", "12:00"])
@@ -99,7 +97,7 @@ async def test_missed_by_a_restart_shows_within_half_an_hour_only(hass, world, m
 
 
 async def test_quiet_hours_skip_a_set_time(hass, world, morning):
-    _, eng = await setup(hass, world, HOME_TODO)
+    eng = await start(hass, world, HOME_TODO)
     await move(hass, "home")
     await tick_at(hass, eng, 8, 25)
     await set_times(hass, "home", ["22:30"])  # quiet hours 22:00-07:00
@@ -109,11 +107,10 @@ async def test_quiet_hours_skip_a_set_time(hass, world, morning):
 
 async def test_times_in_service_and_sensor(hass, world, morning):
     await setup(hass, world, HOME_TODO)
-    await hass.services.async_call(DOMAIN, "set_place_options", {"zone": "home", "times": ["10:00:00", "14:00"]}, blocking=True)
-    await hass.async_block_till_done()
-    opts = hass.states.get("sensor.nudge_reminders").attributes["place_options"]["home"]
+    await call(hass, "set_place_options", zone="home", times=["10:00:00", "14:00"])
+    opts = sensor(hass)["place_options"]["home"]
     assert opts == {"delay": 20, "daily": True, "times": ["10:00", "14:00"]}
     with pytest.raises(vol.Invalid):
-        await hass.services.async_call(DOMAIN, "set_place_options", {"zone": "home", "times": ["25:00"]}, blocking=True)
+        await call(hass, "set_place_options", zone="home", times=["25:00"])
     await set_times(hass, "home", [])  # cleared
-    assert hass.states.get("sensor.nudge_reminders").attributes["place_options"]["home"]["times"] == []
+    assert sensor(hass)["place_options"]["home"]["times"] == []

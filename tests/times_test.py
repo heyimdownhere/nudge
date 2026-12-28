@@ -8,20 +8,19 @@ from homeassistant.util import dt as dt_util
 
 from custom_components.nudge.engine import FIRING, WAITING
 
-from days_test import on_day
-from engine_test import at_local, engine, later, move, resync, setup
+from nudge_common import at_local, engine, later, move, on_day, reload, resync, sensor, setup
 
 AFTER_6 = [{"uid": "t", "summary": "Call mum when I get home after 6 pm"}]
 
 
-def sensor(hass):
-    return hass.states.get("sensor.nudge_reminders").attributes["reminders"][0]
+def reminder(hass):
+    return sensor(hass)["reminders"][0]
 
 
 async def test_inside_the_window_reminds_on_arrival(hass, world, freezer):
     at_local(freezer, 19)
     await setup(hass, world, AFTER_6)
-    assert sensor(hass)["time"] == "after 6 PM" and sensor(hass)["place"] == "home"
+    assert reminder(hass)["time"] == "after 6 PM" and reminder(hass)["place"] == "home"
     await move(hass, "home")
     assert [n["message"] for n in world.shown] == ["Call mum"]
 
@@ -30,7 +29,7 @@ async def test_early_arrival_reminds_when_the_window_opens(hass, world, freezer)
     at_local(freezer, 16)
     await setup(hass, world, AFTER_6)
     await move(hass, "home")
-    assert world.shown == [] and sensor(hass)["opens_at"] and sensor(hass)["status"] == "waiting"
+    assert world.shown == [] and reminder(hass)["opens_at"] and reminder(hass)["status"] == "waiting"
     await move(hass, "unavailable")  # a GPS dropout isn't leaving
     await later(hass, freezer, 119)
     assert world.shown == []
@@ -46,7 +45,7 @@ async def test_left_before_the_window_waits_for_the_next_arrival(hass, world, fr
     await move(hass, "home")
     await move(hass, "not_home")
     await later(hass, freezer, 180)
-    assert world.shown == [] and sensor(hass)["opens_at"] is None
+    assert world.shown == [] and reminder(hass)["opens_at"] is None
     await move(hass, "home")
     assert len(world.shown) == 1
 
@@ -55,8 +54,7 @@ async def test_waiting_for_the_window_survives_a_restart(hass, world, freezer):
     at_local(freezer, 16)
     entry = await setup(hass, world, AFTER_6)
     await move(hass, "home")
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
+    await reload(hass, entry)
     await later(hass, freezer, 121)
     assert len(world.shown) == 1
 
@@ -85,7 +83,7 @@ async def test_after_the_window_waits(hass, world, freezer):
 
 async def test_leaving_counts_only_inside_the_window(hass, world, freezer):
     at_local(freezer, 16)
-    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
+    await move(hass, "home")
     await setup(hass, world, [{"uid": "l", "summary": "Lock up when I leave home after 6 pm"}])
     await move(hass, "not_home")
     await later(hass, freezer, 121)
@@ -98,25 +96,21 @@ async def test_leaving_counts_only_inside_the_window(hass, world, freezer):
 async def test_with_days(hass, world, freezer):
     on_day(freezer, 6, 16)  # Sunday
     await setup(hass, world, [{"uid": "d", "summary": "Call mum when I get home on weekdays after 6 pm"}])
-    assert sensor(hass)["days"] == "weekdays"
+    assert reminder(hass)["days"] == "weekdays"
     await move(hass, "home")
-    assert sensor(hass)["opens_at"] is None  # not today
+    assert reminder(hass)["opens_at"] is None  # not today
     await move(hass, "not_home")
     on_day(freezer, 0, 16)  # Monday
     await move(hass, "home")
-    assert world.shown == [] and sensor(hass)["opens_at"]
+    assert world.shown == [] and reminder(hass)["opens_at"]
     await later(hass, freezer, 121)
     assert len(world.shown) == 1
-
-
-def at_home(hass) -> None:
-    hass.states.async_set("person.sam", "home", hass.states.get("person.sam").attributes)
 
 
 @pytest.mark.parametrize("options", [None, {"already_there": "next"}, {"already_there": "now"}])
 async def test_already_there_says_so_and_reminds_at_its_time(hass, world, freezer, options):
     at_local(freezer, 16)
-    at_home(hass)
+    await move(hass, "home")
     entry = await setup(hass, world, AFTER_6, options=options)
     assert [(n["title"], n["message"]) for n in world.shown] == [("📍 You're already home", "I'll remind you at 6 PM: Call mum")]
     await resync(hass, entry)
@@ -129,7 +123,7 @@ async def test_already_there_says_so_and_reminds_at_its_time(hass, world, freeze
 
 async def test_already_there_then_left_clears_the_notice(hass, world, freezer):
     at_local(freezer, 16)
-    at_home(hass)
+    await move(hass, "home")
     await setup(hass, world, AFTER_6)
     await move(hass, "not_home")
     assert world.cleared == ["nudge-t"]
@@ -141,7 +135,7 @@ async def test_already_there_then_left_clears_the_notice(hass, world, freezer):
 
 async def test_already_there_left_while_restarting_clears_the_notice(hass, world, freezer):
     at_local(freezer, 16)
-    at_home(hass)
+    await move(hass, "home")
     entry = await setup(hass, world, AFTER_6)
     assert await hass.config_entries.async_unload(entry.entry_id)
     await move(hass, "not_home")
@@ -152,7 +146,7 @@ async def test_already_there_left_while_restarting_clears_the_notice(hass, world
 
 async def test_already_there_notice_follows_an_edit(hass, world, freezer):
     at_local(freezer, 16)
-    at_home(hass)
+    await move(hass, "home")
     entry = await setup(hass, world, AFTER_6)
     world.items = [{"uid": "t", "summary": "Call mum when I get home after 7:30 pm"}]
     await resync(hass, entry)
@@ -164,7 +158,7 @@ async def test_already_there_notice_follows_an_edit(hass, world, freezer):
 
 async def test_already_there_not_for_leaving_or_other_days(hass, world, freezer):
     on_day(freezer, 6, 16)  # Sunday
-    at_home(hass)
+    await move(hass, "home")
     await setup(
         hass,
         world,
@@ -180,7 +174,7 @@ async def test_already_there_not_for_leaving_or_other_days(hass, world, freezer)
 
 async def test_already_there_inside_the_window_follows_the_option(hass, world, freezer):
     at_local(freezer, 19)
-    at_home(hass)
+    await move(hass, "home")
     await setup(hass, world, AFTER_6)
     assert world.shown == []
 
@@ -238,4 +232,4 @@ async def test_with_a_project(hass, world, freezer):
     await hass.async_block_till_done()
     rem = engine(hass, entry).reminders["p"]
     assert (rem["place"], rem["after"]) == ("home", "18:00")
-    assert hass.states.get("sensor.nudge_reminders").attributes["task_labels"]["p"]["project"] == "Garden planner"
+    assert sensor(hass)["task_labels"]["p"]["project"] == "Garden planner"

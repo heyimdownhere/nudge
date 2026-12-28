@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.components.conversation import async_converse
 from homeassistant.core import Context, HomeAssistant
@@ -11,38 +10,13 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.nudge.const import DOMAIN
 
-DATA = {"todo_entity": "todo.my_tasks", "person": "person.sam", "notify_service": "mobile_app_s25ultra"}
-
-
-async def setup(hass, world, items, options=None):
-    world.items = [dict(i) for i in items]
-    entry = MockConfigEntry(domain=DOMAIN, title="Nudge", data=DATA, options=options or {})
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return hass.data[DOMAIN][entry.entry_id]
-
-
-async def move(hass, state):
-    old = hass.states.get("person.sam")
-    hass.states.async_set("person.sam", state, old.attributes)
-    await hass.async_block_till_done()
-
-
-async def tap(hass, action):
-    hass.bus.async_fire("mobile_app_notification_action", {"action": action})
-    await hass.async_block_till_done()
-
-
-def lists(world):
-    return [n for n in world.shown if n["title"].startswith("📋")]
-
+from nudge_common import lists, move, sensor, start, tap
 
 # -- place to-do lists ---------------------------------------------------------
 
 
 async def test_list_shows_on_every_arrival_until_checked_off(hass, world):
-    eng = await setup(
+    eng = await start(
         hass, world,
         [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "b", "summary": "Get towels at Gym"}, {"uid": "c", "summary": "Call mom at 6"}],
     )
@@ -69,7 +43,7 @@ async def test_list_shows_on_every_arrival_until_checked_off(hass, world):
 
 
 async def test_ticking_off_while_there_updates_then_clears(hass, world):
-    eng = await setup(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "b", "summary": "Towels at the gym"}])
+    eng = await start(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "b", "summary": "Towels at the gym"}])
     await move(hass, "Gym")
     world.items = [i for i in world.items if i["uid"] != "a"]
     await eng.async_sync()
@@ -80,7 +54,7 @@ async def test_ticking_off_while_there_updates_then_clears(hass, world):
 
 
 async def test_all_done(hass, world):
-    eng = await setup(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "b", "summary": "Towels at the gym"}])
+    eng = await start(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "b", "summary": "Towels at the gym"}])
     await move(hass, "Gym")
     await tap(hass, "NUDGE_LIST_DONE::Gym")
     assert sorted(u["item"] for u in world.updated) == ["a", "b"]
@@ -89,21 +63,21 @@ async def test_all_done(hass, world):
 
 
 async def test_list_item_and_reminder_together(hass, world):
-    await setup(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "r", "summary": "Stretch when I get to the gym"}])
+    await start(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}, {"uid": "r", "summary": "Stretch when I get to the gym"}])
     await move(hass, "Gym")
     assert lists(world)[-1]["message"] == "• Batteries"
     assert any(n["title"] == "📍 Arrived at Gym" and n["message"] == "Stretch" for n in world.shown)
 
 
 async def test_list_place_without_zone_asks_where(hass, world):
-    eng = await setup(hass, world, [{"uid": "a", "summary": "Batteries at Costco"}])
+    eng = await start(hass, world, [{"uid": "a", "summary": "Batteries at Costco"}])
     assert world.shown[-1]["title"] == "📍 Where is Costco?"
     assert eng.reminders["a"]["kind"] == "list"
 
 
 async def test_sensor_shows_list_items(hass, world):
-    await setup(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}])
-    r = hass.states.get("sensor.nudge_reminders").attributes["reminders"][0]
+    await start(hass, world, [{"uid": "a", "summary": "Batteries at the gym"}])
+    r = sensor(hass)["reminders"][0]
     assert (r["kind"], r["status"], r["text"], r["place"]) == ("list", "on list", "Batteries", "gym")
 
 
@@ -123,7 +97,7 @@ async def say(hass, text):
 
 
 async def test_voice_add_to_list(hass, world, assist):
-    eng = await setup(hass, world, [])
+    eng = await start(hass, world, [])
     assert await say(hass, "Add batteries to my Costco list") == "Added batteries to your Costco list."
     assert world.added == ["Batteries at Costco"]
     await hass.async_block_till_done()
@@ -133,7 +107,7 @@ async def test_voice_add_to_list(hass, world, assist):
 
 
 async def test_voice_remind(hass, world, assist):
-    eng = await setup(hass, world, [])
+    eng = await start(hass, world, [])
     assert await say(hass, "remind me to call Mike when I get to work") == "OK, I'll remind you to call Mike when you get to Work."
     assert await say(hass, "remind me to lock the door when I leave home") == "OK, I'll remind you to lock the door when you leave home."
     assert await say(hass, "remind me to buy milk when I get home") == "OK, I'll remind you to buy milk when you get home."
@@ -152,19 +126,19 @@ async def test_voice_remind(hass, world, assist):
 
 
 async def test_voice_remind_without_place_adds_nothing(hass, world, assist):
-    await setup(hass, world, [])
+    await start(hass, world, [])
     assert (await say(hass, "remind me to call Mike")).startswith("I didn't hear a place or a project.")
     assert world.added == []
 
 
 async def test_voice_read_list(hass, world, assist):
-    await setup(hass, world, [{"uid": "a", "summary": "Batteries at Costco"}, {"uid": "b", "summary": "Paper towels at Costco"}])
+    await start(hass, world, [{"uid": "a", "summary": "Batteries at Costco"}, {"uid": "b", "summary": "Paper towels at Costco"}])
     assert await say(hass, "what's on my Costco list") == "On your Costco list: batteries and paper towels."
     assert await say(hass, "what is on the gym list") == "Your Gym list is empty."
 
 
 async def test_voice_unregistered_on_unload(hass, world, assist):
-    await setup(hass, world, [])
+    await start(hass, world, [])
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
