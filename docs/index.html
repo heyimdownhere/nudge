@@ -24,7 +24,7 @@ ul.links{list-style:none;padding:0;margin:0}ul.links li{padding:10px 0;border-bo
 <body>
 <main>
 <h1>📍 Nudge</h1>
-<p class="tag">Location reminders for Home Assistant. Set them by voice with Google; they keep nudging you until they're done.</p>
+<p class="tag">Location reminders for Home Assistant. Set them by voice with Google, and they keep nudging you until they're done.</p>
 
 <div class="say">“Hey Google, remind me to <b>buy milk</b> when I get <b>home</b>.”</div>
 
@@ -36,10 +36,8 @@ ul.links{list-style:none;padding:0;margin:0}ul.links li{padding:10px 0;border-bo
 <h2>How it works</h2>
 <ol class="flow">
 <li>Gemini saves the reminder to Google Tasks, as “Buy milk when I get home”.</li>
-<li>Home Assistant's Google Tasks integration brings the list into Home Assistant.</li>
-<li>Nudge reads the place (home, work, the train, the gym, or any zone you name), and the days if you say them: “…when I get to work <b>on weekdays</b>”. Times too: “…when I get home <b>after 6 pm</b>”.</li>
-<li>When you arrive (or leave), your phone and watch get a notification with <b>Done</b> and <b>15 min</b> buttons.</li>
-<li>It repeats until you tap Done, which also ticks it off in Google Tasks.</li>
+<li>Nudge reads that list through Home Assistant and finds the place: home, work or any zone you name. Days and times count too: “…when I get to work <b>on weekdays</b>”, “…when I get home <b>after 6 pm</b>”.</li>
+<li>When you arrive (or leave), your phone and watch get a notification with <b>Done</b> and <b>15 min</b> buttons. It repeats until you tap Done, which also ticks the task off in Google Tasks.</li>
 </ol>
 
 <h2>Priorities</h2>
@@ -50,12 +48,12 @@ ul.links{list-style:none;padding:0;margin:0}ul.links li{padding:10px 0;border-bo
 <tr><td>“…important”</td><td>Double buzz</td><td>Every 15 min</td></tr>
 <tr><td>“Urgent…”</td><td>Rings like an alarm, even on silent</td><td>Every 5 min</td></tr>
 </table>
-<p>Quiet hours (10 PM–7 AM by default) hold repeats until morning. Urgent ones still ring, unless you turn on <i>Quiet hours for urgent reminders too</i>.</p>
+<p>Quiet hours (10 PM–7 AM by default) hold repeats until morning. Urgent ones still ring unless you say otherwise in the settings.</p>
 
 <h2>Docs</h2>
 <ul class="links">
-<li><a href="https://github.com/heyimdownhere/nudge/blob/main/README.md">README</a>: what you can say, install, development</li>
-<li><a href="https://github.com/heyimdownhere/nudge/blob/main/docs/PLAN.md">Plan</a>: why Home Assistant, the voice route, roadmap</li>
+<li><a href="https://github.com/heyimdownhere/nudge/blob/main/README.md">README</a>: what you can say, place lists, projects, the Nudge screen</li>
+<li><a href="https://github.com/heyimdownhere/nudge/blob/main/docs/SETUP.md">Setup guide</a>: Google Tasks step by step, settings, troubleshooting</li>
 </ul>
 </main>
 </body>
