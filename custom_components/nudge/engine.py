@@ -489,14 +489,14 @@ class NudgeEngine:
         """At the place: remind now, or when its time comes later today, or not this time."""
         rem.pop("opens_at", None)
         if counts_now(dt_util.now(), *_limits(rem)):
-            self._start(uid)
+            self._start(uid, rem)
         elif opens := opens_today(dt_util.now(), *_limits(rem)):
             rem["opens_at"] = dt_util.as_utc(opens).isoformat()
 
     @callback
-    def _start(self, uid: str) -> None:
+    def _start(self, uid: str, rem: dict[str, Any]) -> None:
         """Remind now, and keep at it until done."""
-        self.reminders[uid]["state"] = FIRING
+        rem["state"] = FIRING
         self.hass.async_create_task(self._fire(uid))
 
     @callback
@@ -543,7 +543,7 @@ class NudgeEngine:
             if rem["event"] == "arrive" and arrived:
                 self._arrived(uid, rem)
             elif rem["event"] == "leave" and left and counts_now(dt_util.now(), *_limits(rem)):
-                self._start(uid)
+                self._start(uid, rem)
         await self._drop_stale_notices()
         self._save()
 
@@ -565,7 +565,7 @@ class NudgeEngine:
                 and self._is_there(rem)
             ):  # arrived earlier, still there, and now it's time (you chose it: quiet hours don't hold it)
                 del rem["opens_at"]
-                self._start(uid)
+                self._start(uid, rem)
         if self._where and self._list_due(self._where, now):
             self.hass.async_create_task(self._show_list_if_due(self._where, now))
         if self._where and self.place_opts.slot_due(self._where, dt_util.as_local(now)):
@@ -1122,7 +1122,7 @@ class NudgeEngine:
                     if r.get("after") or r.get("before"):
                         self._arrived(rid, r)  # "... after 6 pm": then, if you're still there
                     else:
-                        self._start(rid)
+                        self._start(rid, r)
             self._save()
         await self._notify(
             {
