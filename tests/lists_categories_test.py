@@ -3,44 +3,18 @@
 from __future__ import annotations
 
 import pytest
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from homeassistant.exceptions import ServiceValidationError
 
-from custom_components.nudge.const import DOMAIN
-
-DATA = {"todo_entity": "todo.my_tasks", "person": "person.sam", "notify_service": "mobile_app_s25ultra"}
-
-
-async def setup(hass, world, items=(), lists=None, options=None):
-    world.items = [dict(i) for i in items]
-    for entity_id, (name, its) in (lists or {}).items():
-        hass.states.async_set(entity_id, str(len(its)), {"friendly_name": name})
-        world.lists[entity_id] = [dict(i) for i in its]
-    entry = MockConfigEntry(domain=DOMAIN, title="Nudge", data=DATA, options=options or {})
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return hass.data[DOMAIN][entry.entry_id]
-
-
-async def move(hass, state):
-    old = hass.states.get("person.sam")
-    hass.states.async_set("person.sam", state, old.attributes)
-    await hass.async_block_till_done()
-
-
-def sensor(hass):
-    return hass.states.get("sensor.nudge_reminders").attributes
-
+from nudge_common import call, move, sensor, start, tap
 
 GYM_LIST = {"todo.gym": ("Gym", [{"uid": "g1", "summary": "Wipe the bench"}, {"uid": "g2", "summary": "Stretch when I leave the gym"}])}
 
 
 async def test_a_list_named_after_a_zone_is_its_to_dos(hass, world):
-    eng = await setup(
+    eng = await start(
         hass, world, [{"uid": "m", "summary": "Call mom"}],
-        {**GYM_LIST, "todo.groceries": ("Groceries", [{"uid": "x", "summary": "Eggs"}])},
+        lists={**GYM_LIST, "todo.groceries": ("Groceries", [{"uid": "x", "summary": "Eggs"}])},
     )
     assert eng.lists == ["todo.my_tasks", "todo.gym"]  # Groceries isn't a zone: not read by default
     g1 = eng.reminders["g1"]
@@ -54,19 +28,18 @@ async def test_a_list_named_after_a_zone_is_its_to_dos(hass, world):
     # Arriving shows it; "All done" completes it in its own list.
     await move(hass, "Gym")
     assert any(n["title"] == "📋 At Gym: 1 to-do" for n in world.shown)
-    hass.bus.async_fire("mobile_app_notification_action", {"action": "NUDGE_LIST_DONE::Gym"})
-    await hass.async_block_till_done()
+    await tap(hass, "NUDGE_LIST_DONE::Gym")
     assert world.lists["todo.gym"] == [{"uid": "g2", "summary": "Stretch when I leave the gym"}]
 
 
 async def test_a_zone_list_item_matches_exactly_its_zone(hass, world):
     hass.states.async_set("zone.mikes_gym", "0", {"friendly_name": "Mike's Gym"})
-    eng = await setup(hass, world, lists=GYM_LIST)
+    eng = await start(hass, world, lists=GYM_LIST)
     assert eng.reminders["g1"]["zones"] == ["zone.gym"]  # not Mike's Gym too
 
 
 async def test_chosen_lists_option(hass, world):
-    eng = await setup(
+    eng = await start(
         hass, world, lists={**GYM_LIST, "todo.groceries": ("Groceries", [{"uid": "x", "summary": "Eggs"}])},
         options={"extra_lists": ["todo.groceries"]},
     )
@@ -75,24 +48,22 @@ async def test_chosen_lists_option(hass, world):
 
 
 async def test_done_and_moving_work_in_the_items_own_list(hass, world):
-    eng = await setup(hass, world, lists=GYM_LIST)
-    await hass.services.async_call(DOMAIN, "move_to_place", {"uid": "g1", "zone": "home"}, blocking=True)
-    await hass.async_block_till_done()
+    eng = await start(hass, world, lists=GYM_LIST)
+    await call(hass, "move_to_place", uid="g1", zone="home")
     assert world.lists["todo.gym"][0]["summary"] == "Wipe the bench at home"
     assert eng.reminders["g1"]["zones"] == ["zone.home"] and not eng.reminders["g1"].get("list_zone")
-    await hass.services.async_call(DOMAIN, "done", {"uid": "g1"}, blocking=True)
-    await hass.async_block_till_done()
+    await call(hass, "done", uid="g1")
     assert [str(u["entity_id"]).strip("[]'") for u in world.updated if u.get("status") == "completed"] == ["todo.gym"]
 
 
 async def test_zone_list_item_cant_lose_its_place(hass, world):
-    await setup(hass, world, lists=GYM_LIST)
+    await start(hass, world, lists=GYM_LIST)
     with pytest.raises(ServiceValidationError, match="zone's own list"):
-        await hass.services.async_call(DOMAIN, "move_to_place", {"uid": "g1", "zone": ""}, blocking=True)
+        await call(hass, "move_to_place", uid="g1", zone="")
 
 
 async def test_unreadable_extra_list_keeps_its_items(hass, world):
-    eng = await setup(hass, world, lists=GYM_LIST)
+    eng = await start(hass, world, lists=GYM_LIST)
 
     async def broken(call):
         if "todo.gym" in str(call.data["entity_id"]):
@@ -108,12 +79,11 @@ async def test_unreadable_extra_list_keeps_its_items(hass, world):
 
 
 async def set_category(hass, uid, name):
-    await hass.services.async_call(DOMAIN, "set_category", {"uid": uid, "category": name}, blocking=True)
-    await hass.async_block_till_done()
+    await call(hass, "set_category", uid=uid, category=name)
 
 
 async def test_categories(hass, world):
-    eng = await setup(hass, world, [{"uid": "p", "summary": "Call mom"}, {"uid": "c", "summary": "Batteries at the gym"}])
+    eng = await start(hass, world, [{"uid": "p", "summary": "Call mom"}, {"uid": "c", "summary": "Batteries at the gym"}])
     await set_category(hass, "p", "calls")  # matches the existing "Calls"
     await set_category(hass, "c", "Big shop")  # a new one
     assert {u: row["category"] for u, row in sensor(hass)["task_labels"].items()} == {"p": "Calls", "c": "Big shop"}

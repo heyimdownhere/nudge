@@ -1,12 +1,9 @@
 """Claude fallback: when the built-in rules can't read a task, ask the cheapest Claude model.
 
-The rules in parser.py always go first (free, instant, offline). A task they can't
-read is logged as a rule miss and, if an Anthropic API key is set in the options,
-sent once to Claude Haiku (the lowest-cost model). The answer is cached per task
-and wording, so a task is only asked about again if it is renamed. A daily cap
-keeps the cost bounded. Every miss, answer and error is kept in a persistent log
-(last LOG_SIZE entries; in the diagnostics download and the sensor) and written to
-the Home Assistant log.
+The rules in parser.py go first. A task they can't read is logged as a rule miss and, if
+an Anthropic API key is set in the options, sent once to Claude Haiku. Answers are cached
+by wording, and a daily cap bounds the cost. The log here (last LOG_SIZE entries; shown in
+the diagnostics download and the sensor) also takes zone lookups and problems.
 """
 
 from __future__ import annotations
@@ -24,7 +21,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .parser import PRIORITIES, Parsed, canonical_place
+from .parser import PRIORITIES, Parsed, canonical_place, capitalize
+from .problems import Problems
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -142,7 +140,7 @@ def to_parsed(answer: dict[str, Any]) -> Parsed | None:
     if after == before:
         after = before = ""
     return Parsed(
-        text=text[0].upper() + text[1:],
+        text=capitalize(text),
         place=canonical_place(answer["place"]),
         event=event,
         priority=priority,
@@ -154,10 +152,11 @@ def to_parsed(answer: dict[str, Any]) -> Parsed | None:
 class ClaudeFallback:
     """Rule misses -> one cached Claude call per task wording, with a log and a daily cap."""
 
-    def __init__(self, hass: HomeAssistant, entry_id: str, api_key: str, daily_cap: int) -> None:
+    def __init__(self, hass: HomeAssistant, entry_id: str, api_key: str, daily_cap: int, problems: Problems) -> None:
         self.hass = hass
         self.api_key = api_key.strip()
         self.daily_cap = daily_cap
+        self.problems = problems
         self._store: Store = Store(hass, 1, f"nudge.{entry_id}.claude")
         # uid -> {"summary", "answer" (dict or None), "at"}
         self.cache: dict[str, dict[str, Any]] = {}
@@ -168,7 +167,6 @@ class ClaudeFallback:
         self._client: Any = None
         self._lock = asyncio.Lock()
         self._missed_logged: set[tuple[str, str]] = set()
-        self.problems: Any = None  # set by the engine (problems.Problems)
 
     @property
     def enabled(self) -> bool:
@@ -180,17 +178,17 @@ class ClaudeFallback:
         self.log = data.get("log", [])
         self.today = data.get("today", self.today)
 
+    def _data(self) -> dict[str, Any]:
+        return {"cache": self.cache, "log": self.log, "today": self.today}
+
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"cache": self.cache, "log": self.log, "today": self.today}, 2)
+        self._store.async_delay_save(self._data, 2)
 
     async def async_flush(self) -> None:
-        await self._store.async_save({"cache": self.cache, "log": self.log, "today": self.today})
+        await self._store.async_save(self._data())
 
     def record(self, **entry: Any) -> None:
-        """Add an entry to the persistent Nudge log (also used for auto zones)."""
-        self._record(**entry)
-
-    def _record(self, **entry: Any) -> None:
+        """Add an entry to the persistent Nudge log."""
         self.log.append({"at": dt_util.now().isoformat(timespec="seconds"), **entry})
         del self.log[:-LOG_SIZE]
         self._save()
@@ -220,12 +218,12 @@ class ClaudeFallback:
 
     @staticmethod
     def _current(hit: dict[str, Any] | None, summary: str) -> bool:
-        """A cached answer for this wording, asked with today's instructions."""
+        """A cached answer for this wording, asked with the current instructions."""
         return (
             hit is not None
             and hit.get("summary") == summary
             and "answer" in hit
-            and hit.get("prompt", 1) == PROMPT_VERSION  # asked with older instructions: ask again
+            and hit.get("prompt", 1) == PROMPT_VERSION
         )
 
     def rule_miss(self, uid: str, summary: str) -> bool:
@@ -233,7 +231,7 @@ class ClaudeFallback:
         if (uid, summary) not in self._missed_logged:
             self._missed_logged.add((uid, summary))
             _LOGGER.info("Rules could not read %r%s", summary, "; asking Claude" if self.enabled else " (Claude off)")
-            self._record(event="rule_miss", summary=summary, claude="asking" if self.enabled else "off (no API key)")
+            self.record(event="rule_miss", summary=summary, claude="asking" if self.enabled else "off (no API key)")
         if not self.enabled or uid in self._inflight:
             return False  # already queued or being asked
         retry = self._retry_at.get(uid)
@@ -242,8 +240,7 @@ class ClaudeFallback:
         self._roll_day()
         if self.today["calls"] >= self.daily_cap:
             return False  # today's cap is used up: wait for tomorrow (logged once, when it was hit)
-        # Mark as queued now, so a sync that runs while Claude is still answering
-        # doesn't queue it a second time (that asked the same task up to 6 times).
+        # Queued from now on: a sync that runs while Claude is still answering must not ask again.
         self._inflight.add(uid)
         return True
 
@@ -255,16 +252,12 @@ class ClaudeFallback:
 
     async def async_ask(self, todo: list[tuple[str, str]]) -> bool:
         """Ask Claude about (uid, summary) pairs, one at a time. True if anything new was learned."""
-        if not todo:
-            return False
-        learned = False
         try:
             async with self._lock:
-                learned = await self._ask_each(todo[:MAX_PER_SYNC])
+                return await self._ask_each(todo[:MAX_PER_SYNC])
         finally:
             for uid, _ in todo:  # queued ones not reached this time can be queued again later
                 self._inflight.discard(uid)
-        return learned
 
     async def _ask_each(self, todo: list[tuple[str, str]]) -> bool:
         learned = False
@@ -273,20 +266,20 @@ class ClaudeFallback:
                 continue  # answered meanwhile (e.g. by an earlier batch): never ask twice
             self._roll_day()
             if self.today["calls"] >= self.daily_cap:
-                self._problem("claude_cap", f"Claude daily cap ({self.daily_cap} calls) reached; tasks the rules can't read wait for tomorrow")
-                self._record(event="cap_reached", summary=summary, cap=self.daily_cap)
+                self.problems.report("claude_cap", f"Claude daily cap ({self.daily_cap} calls) reached; tasks the rules can't read wait for tomorrow")
+                self.record(event="cap_reached", summary=summary, cap=self.daily_cap)
                 self._retry_at[uid] = dt_util.start_of_local_day() + timedelta(days=1)
                 break
             try:
                 answer, tin, tout = await async_classify(self.hass, await self._get_client(), summary)
             except ClaudeError as err:
                 self._retry_at[uid] = dt_util.utcnow() + RETRY_AFTER_ERROR
-                self._problem(
+                self.problems.report(
                     "claude_key" if "API key" in str(err) else "claude_error",
                     f"Claude could not read {summary!r}: {err} (retrying in an hour)",
                     notify="API key" in str(err) or "credit" in str(err),
                 )
-                self._record(event="claude_error", summary=summary, error=str(err))
+                self.record(event="claude_error", summary=summary, error=str(err))
                 continue
             cost = tin * PRICE_IN + tout * PRICE_OUT
             self.today["calls"] += 1
@@ -297,15 +290,14 @@ class ClaudeFallback:
                 "prompt": PROMPT_VERSION,
                 "at": dt_util.now().isoformat(timespec="seconds"),
             }
-            parsed = to_parsed(answer)
-            if parsed:
+            if parsed := to_parsed(answer):
                 # The rules missed a real reminder: worth a look, so it's a warning.
                 _LOGGER.warning(
                     "Rules missed a location reminder; Claude read %r as %s %s: %r", summary, parsed.event, parsed.place, parsed.text
                 )
             else:
                 _LOGGER.info("Claude: %r is not a location reminder", summary)
-            self._record(
+            self.record(
                 event="claude_answer",
                 summary=summary,
                 reminder=bool(parsed),
@@ -317,12 +309,6 @@ class ClaudeFallback:
             )
             learned = True
         return learned
-
-    def _problem(self, kind: str, message: str, notify: bool = False) -> None:
-        if self.problems is not None:
-            self.problems.report(kind, message, notify=notify)
-        else:
-            _LOGGER.warning("%s", message)
 
     async def _get_client(self) -> Any:
         if self._client is None:

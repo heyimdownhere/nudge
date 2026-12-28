@@ -1,10 +1,8 @@
 """Labels for tasks: projects ("Moonbase") and categories ("Errands").
 
-Google Tasks and Home Assistant's lists have no field for them, so Nudge keeps them in its
-own stores (nudge.<entry>.projects and nudge.<entry>.categories). A task gets a label by
-saying it ("Add a boss in moonbase", matched by label_match.py on every read, so a new
-"also called" name applies to tasks already there) or by picking one on the Nudge screen.
-A pick is kept by the task's uid and wins over what the title says.
+Google Tasks has no field for them, so Nudge keeps them itself. A task gets a label from its
+title ("Add a boss in moonbase", matched by label_match.py on every read, so a new "also
+called" name applies to tasks already there) or from a pick on the Nudge screen, which wins.
 """
 
 from __future__ import annotations

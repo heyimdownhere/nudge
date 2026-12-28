@@ -11,7 +11,8 @@ from homeassistant.setup import async_setup_component
 from custom_components.nudge import places
 from custom_components.nudge.const import DOMAIN
 
-DATA = {"todo_entity": "todo.my_tasks", "person": "person.sam", "notify_service": "mobile_app_s25ultra"}
+from nudge_common import DATA, move, reload, start, tap
+
 COSTCO = places.Found("Costco Wholesale", "Costco Wholesale, 1200 Main Street, Springfield", 41.95, -87.71, 3400.0)
 
 
@@ -23,29 +24,9 @@ async def zones(hass: HomeAssistant):
     await hass.async_block_till_done()
 
 
-async def setup(hass, world, items, options=None):
-    world.items = [dict(i) for i in items]
-    entry = MockConfigEntry(domain=DOMAIN, title="Nudge", data=DATA, options=options or {})
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
-    return hass.data[DOMAIN][entry.entry_id]
-
-
-async def tap(hass, action):
-    hass.bus.async_fire("mobile_app_notification_action", {"action": action})
-    await hass.async_block_till_done()
-
-
-async def move(hass, state, **attrs):
-    old = hass.states.get("person.sam")
-    hass.states.async_set("person.sam", state, {**old.attributes, **attrs})
-    await hass.async_block_till_done()
-
-
 async def test_found_use_it(hass, world, zones, fake_openstreetmap):
     fake_openstreetmap.found = COSTCO
-    eng = await setup(hass, world, [{"uid": "c", "summary": "Buy batteries when I get to Costco"}])
+    eng = await start(hass, world, [{"uid": "c", "summary": "Buy batteries when I get to Costco"}])
     assert fake_openstreetmap.queries == ["costco"]
     ask = world.shown[-1]
     assert ask["title"] == "📍 Where is Costco?"
@@ -68,7 +49,7 @@ async def test_found_use_it(hass, world, zones, fake_openstreetmap):
 
 
 async def test_not_found_im_here_now_fires(hass, world, zones, fake_openstreetmap):
-    eng = await setup(hass, world, [{"uid": "m", "summary": "Return the dish when I get to mom's house"}])
+    eng = await start(hass, world, [{"uid": "m", "summary": "Return the dish when I get to mom's house"}])
     ask = world.shown[-1]
     assert ask["title"] == "📍 Where is Mom's House?"
     assert [a["title"] for a in ask["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
@@ -84,7 +65,7 @@ async def test_not_found_im_here_now_fires(hass, world, zones, fake_openstreetma
 
 async def test_one_question_per_place(hass, world, zones, fake_openstreetmap):
     fake_openstreetmap.found = COSTCO
-    eng = await setup(
+    eng = await start(
         hass, world,
         [{"uid": "a", "summary": "Buy batteries when I get to Costco"}, {"uid": "b", "summary": "Buy tea when I get to Costco"}],
     )
@@ -100,20 +81,20 @@ async def test_one_question_per_place(hass, world, zones, fake_openstreetmap):
 
 
 async def test_lookup_off_or_failing(hass, world, zones, fake_openstreetmap):
-    await setup(hass, world, [{"uid": "x", "summary": "Buy tea when I get to Costco"}], options={"auto_zones": False})
+    await start(hass, world, [{"uid": "x", "summary": "Buy tea when I get to Costco"}], options={"auto_zones": False})
     assert fake_openstreetmap.queries == []
     assert [a["title"] for a in world.shown[-1]["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
 
 
 async def test_lookup_error_logged(hass, world, zones, fake_openstreetmap):
     fake_openstreetmap.found = TimeoutError()
-    eng = await setup(hass, world, [{"uid": "x", "summary": "Buy tea when I get to Costco"}])
+    eng = await start(hass, world, [{"uid": "x", "summary": "Buy tea when I get to Costco"}])
     assert [a["title"] for a in world.shown[-1]["data"]["actions"]] == ["📍 I'm here now", "🗺️ Pick on map"]
     assert eng.claude.log[-1]["event"] == "zone_lookup" and eng.claude.log[-1]["error"] == "TimeoutError"
 
 
 async def test_no_location_for_im_here(hass, world, zones, fake_openstreetmap):
-    eng = await setup(hass, world, [{"uid": "m", "summary": "Return the dish when I get to mom's house"}])
+    await start(hass, world, [{"uid": "m", "summary": "Return the dish when I get to mom's house"}])
     await tap(hass, "NUDGE_ZONE_HERE::m")
     assert world.shown[-1]["title"] == "Nudge: couldn't read your location"
     assert not any(s.name == "Mom's House" for s in hass.states.async_all("zone"))
@@ -146,12 +127,10 @@ async def test_nominatim_request(hass, aioclient_mock):
     assert "Nudge-HomeAssistant" in headers["User-Agent"]
 
 
-
 def test_exact_name_beats_closer_partial():
     store = places.Found("Costco", "Costco, Ashland", 0, 0, 3000)
     gas = places.Found("Costco Gasoline", "Costco Gasoline, Ashland", 0, 0, 2000)
     assert min([gas, store], key=lambda f: places._rank(f, "costco")) is store
-
 
 
 async def test_unanswered_question_shown_again_after_restart(hass, world, zones, fake_openstreetmap):
@@ -162,20 +141,17 @@ async def test_unanswered_question_shown_again_after_restart(hass, world, zones,
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert sum(n["title"] == "📍 Where is Costco?" for n in world.shown) == 1
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
+    await reload(hass, entry)
     asks = [n for n in world.shown if n["title"] == "📍 Where is Costco?"]
     assert len(asks) == 2 and asks[1]["data"]["alert_once"] is True
     assert fake_openstreetmap.queries == ["costco"]  # shown again from the stored result, no new search
 
 
-
 async def test_repeated_taps_make_one_zone(hass, world, zones, fake_openstreetmap):
     """A real phone delivered each tap 8 times; both buttons may be tapped too."""
-    import asyncio
 
     fake_openstreetmap.found = COSTCO
-    await setup(hass, world, [{"uid": "c", "summary": "Buy batteries when I get to Costco"}])
+    await start(hass, world, [{"uid": "c", "summary": "Buy batteries when I get to Costco"}])
     await move(hass, "not_home", latitude=41.8, longitude=-87.6)
     for action in ["NUDGE_ZONE_USE::c"] * 8 + ["NUDGE_ZONE_HERE::c"] * 8:
         hass.bus.async_fire("mobile_app_notification_action", {"action": action})

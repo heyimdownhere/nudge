@@ -1,9 +1,6 @@
-"""When a zone's to-do list shows: right on arrival, or after some minutes there, and
-whether at most once a day, and set times of day when it shows again while you are
-there (e.g. 10:00 and 14:00). Plus the visit in progress, so a restart doesn't lose it.
+"""When each zone's to-do list shows, and the visit in progress (so a restart doesn't lose it).
 
-Kept in its own store (nudge.<entry>.places) next to the reminders. Zones are keyed by
-the name the person's state shows there ("home", "Costco"), case-insensitively.
+Zones are keyed by the name the person's state shows there ("home", "Costco"), in lower case.
 """
 
 from __future__ import annotations
@@ -85,21 +82,21 @@ class PlaceOptions:
         self.posted[key(zone_name)] = today.isoformat()
         self.save()
 
+    def _last_slot(self, zone_name: str, now: datetime) -> str | None:
+        """The zone's latest set time up to now (local) today."""
+        past = [t for t in self.get(zone_name)["times"] if t <= now.strftime("%H:%M")]
+        return f"{now.date().isoformat()}T{past[-1]}" if past else None
+
     def slot_due(self, zone_name: str, now: datetime) -> str | None:
         """The zone's latest set time today that is due (now local) and not handled yet."""
-        k, today = key(zone_name), now.date().isoformat()
-        past = [t for t in self.get(zone_name)["times"] if t <= now.strftime("%H:%M")]
-        if not past:
-            return None
-        slot = f"{today}T{past[-1]}"
-        if self.slots.get(k) == slot:
+        slot = self._last_slot(zone_name, now)
+        if slot is None or self.slots.get(key(zone_name)) == slot:
             return None
         late = now - datetime.fromisoformat(slot).replace(tzinfo=now.tzinfo)
         return slot if late <= SLOT_GRACE else None
 
     def mark_slot(self, zone_name: str, now: datetime) -> None:
         """Count every set time up to now as handled (on arrival, a change, or after showing)."""
-        past = [t for t in self.get(zone_name)["times"] if t <= now.strftime("%H:%M")]
-        if past:
-            self.slots[key(zone_name)] = f"{now.date().isoformat()}T{past[-1]}"
+        if slot := self._last_slot(zone_name, now):
+            self.slots[key(zone_name)] = slot
             self.save()

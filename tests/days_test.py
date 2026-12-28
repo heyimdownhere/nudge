@@ -2,20 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
-
-from homeassistant.util import dt as dt_util
-
-from engine_test import at_local, engine, later, move, setup
+from nudge_common import at_local, engine, later, move, on_day, sensor, setup
 
 WEEKDAY_GYM = [{"uid": "w", "summary": "Pack shoes when I get to the gym on weekdays"}]
-
-
-def on_day(freezer, weekday: int, hour: int = 12) -> None:
-    """Pin the clock to the next given weekday (0 = Monday) at hour, local."""
-    now = dt_util.now()
-    day = now + timedelta(days=(weekday - now.weekday()) % 7)
-    freezer.move_to(dt_util.as_utc(day.replace(hour=hour, minute=0, second=0, microsecond=0)))
 
 
 async def test_arrival_on_another_day_waits(hass, world, freezer):
@@ -33,13 +22,13 @@ async def test_arrival_on_another_day_waits(hass, world, freezer):
 async def test_days_on_the_screen(hass, world, freezer):
     on_day(freezer, 5)
     await setup(hass, world, WEEKDAY_GYM)
-    rem = hass.states.get("sensor.nudge_reminders").attributes["reminders"][0]
+    rem = sensor(hass)["reminders"][0]
     assert rem["days"] == "weekdays" and rem["status"] == "waiting"
 
 
 async def test_already_there_respects_days(hass, world, freezer):
     on_day(freezer, 6)  # Sunday, at the gym
-    hass.states.async_set("person.sam", "Gym", hass.states.get("person.sam").attributes)
+    await move(hass, "Gym")
     await setup(hass, world, WEEKDAY_GYM, options={"already_there": "now"})
     assert world.shown == []
 

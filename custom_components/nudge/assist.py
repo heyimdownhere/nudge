@@ -1,21 +1,14 @@
-"""Voice through Home Assistant's own assistant (Assist): no Gemini needed.
+"""Voice through Home Assistant's own assistant (Assist).
 
-Nudge teaches Assist a few sentences, matched locally on the Home Assistant server
-(no AI, so fast and exact), from the Companion app, a Wear OS watch or a Voice
-speaker:
+Nudge registers a few sentence triggers. Home Assistant matches them locally, before its own
+intents (without them "add X to my Costco list" ends in "no device called Costco"):
 
-  "Add batteries to my Costco list"      -> task "Batteries at Costco" (a place to-do)
+  "Add batteries to my Costco list"           -> task "Batteries at Costco"
   "Remind me to call Mike when I get to work" -> task "Call Mike when I get to work"
-  "Remind me to call Mike when I get home after 6 pm" -> the same, with its time window
-  "What's on my Costco list?"            -> reads out what's still open there
-  "Remind me to add a boss in moonbase" -> task "Add a boss in moonbase" (a project)
-  "Add a boss to my moonbase list"      -> the same; "what's on my moonbase list?" reads it
+  "Add a boss to my moonbase list"           -> task "Add a boss in moonbase" (a project)
+  "What's on my Costco list?"                 -> reads out what's still open there
 
-Everything still goes into the Google Tasks list Nudge watches, so it shows up in
-the Tasks app and the rest of Nudge (zones, "Where is ...?", ticking off) works as
-for anything said to Gemini. Sentence triggers are the same mechanism as
-automations' "sentence" trigger; they are matched before Home Assistant's own
-intents, so "add X to my Costco list" no longer ends in "no device called Costco".
+The tasks go into the list Nudge watches, so the rest of Nudge treats them like any other.
 """
 
 from __future__ import annotations
@@ -25,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant
 
-from .parser import canonical_place, days_label, match_zones, time_label
+from .parser import canonical_place, capitalize, days_label, join_words, match_zones, place_name, time_label
 
 if TYPE_CHECKING:
     from .engine import NudgeEngine
@@ -49,19 +42,13 @@ READ = [
 ]
 
 
-def _cap(text: str) -> str:
-    text = text.strip().rstrip(".!?")
-    return text[:1].upper() + text[1:]
+def _task(said: str) -> str:
+    return capitalize(said.strip().rstrip(".!?"))
 
 
-def _say_place(place: str) -> str:
-    return " ".join(w[:1].upper() + w[1:] for w in place.split())
-
-
-def _join(words: list[str]) -> str:
-    if len(words) <= 1:
-        return "".join(words)
-    return ", ".join(words[:-1]) + " and " + words[-1]
+def _lower(text: str) -> str:
+    """Only the first letter: the middle of a sentence."""
+    return text[:1].lower() + text[1:]
 
 
 class NudgeAssist:
@@ -83,18 +70,18 @@ class NudgeAssist:
         return found[1] if found else None
 
     async def on_add(self, user_input: Any, result: Any) -> str:
-        item = _cap(_slot(result, "item"))
-        place = _slot(result, "place").strip().rstrip(".!?")
+        item = _task(_slot(result, "item"))
+        place = _slot(result, "place").rstrip(".!?")
         if not item or not place:
             return "Sorry, I didn't catch that. Try: add batteries to my Costco list."
         label = self._label(place)
-        title = f"{item} in {label}" if label else f"{item} at {_say_place(place)}"
+        title = f"{item} in {label}" if label else f"{item} at {place_name(place)}"
         await self._add_task(title)
         self.engine.claude.record(event="voice", said=getattr(user_input, "text", ""), added=title)
-        return f"Added {item[:1].lower() + item[1:]} to your {label or _say_place(place)} list."
+        return f"Added {_lower(item)} to your {label or place_name(place)} list."
 
     async def on_remind(self, user_input: Any, result: Any) -> str | None:
-        task = _cap(_slot(result, "task"))
+        task = _task(_slot(result, "task"))
         reading = self.engine.read_title(task)
         reminder, item = reading.reminder, reading.list_item
         if reminder is None and item is None and reading.label is None:
@@ -106,13 +93,15 @@ class NudgeAssist:
         self.engine.claude.record(event="voice", said=getattr(user_input, "text", ""), added=task)
         if reminder is None:  # "remind me to get batteries at Costco": a list item
             if item is None:  # "remind me to add a boss in moonbase": a project
-                text = reading.label.text
-                return f"OK, in {reading.label.name}: {text[:1].lower() + text[1:]}."
-            return f"Added {item.text[:1].lower() + item.text[1:]} to your {_say_place(item.place)} list."
-        what = reminder.text[:1].lower() + reminder.text[1:]
-        where = "get home" if reminder.place == "home" else f"get to {_say_place(reminder.place)}"
+                return f"OK, in {reading.label.name}: {_lower(reading.label.text)}."
+            return f"Added {_lower(item.text)} to your {place_name(item.place)} list."
+        what = _lower(reminder.text)
+        home = reminder.place == "home"
+        place = place_name(reminder.place)
         if reminder.event == "leave":
-            where = "leave home" if reminder.place == "home" else f"leave {_say_place(reminder.place)}"
+            where = "leave home" if home else f"leave {place}"
+        else:
+            where = "get home" if home else f"get to {place}"
         on = f" on {days_label(reminder.days)}" if reminder.days else ""
         time = f" {t}" if (t := time_label(reminder.after, reminder.before)) else ""
         return f"OK, I'll remind you to {what} when you {where}{on}{time}."
@@ -123,13 +112,13 @@ class NudgeAssist:
             tasks = await self.engine.async_label_tasks(label)
             if not tasks:
                 return f"Nothing open in {label}."
-            return f"In {label}: {_join([t[:1].lower() + t[1:] for t in tasks])}."
+            return f"In {label}: {join_words([_lower(t) for t in tasks])}."
         place = canonical_place(said)
         items = [r["text"] for r in self.engine.reminders.values() if r.get("kind") == "list" and r["place"] == place]
-        name = "home" if place == "home" else _say_place(place)
+        name = "home" if place == "home" else place_name(place)
         if not items:
             return f"Your {name} list is empty."
-        return f"On your {name} list: {_join([i[:1].lower() + i[1:] for i in items])}."
+        return f"On your {name} list: {join_words([_lower(i) for i in items])}."
 
 
 def _slot(result: Any, name: str) -> str:

@@ -1,8 +1,7 @@
 """The Nudge sidebar screen: one page with every open reminder, Done/Snooze buttons and quick add.
 
 The page itself is frontend/nudge-panel.js (a plain web component, no build step). It reads
-the reminders sensor through the frontend's live state, so it updates the moment Nudge does,
-and acts through the nudge.done / nudge.snooze services and todo.add_item.
+the reminders sensor and acts through Nudge's and the to-do list's services.
 """
 
 from __future__ import annotations
@@ -18,7 +17,6 @@ from .const import DOMAIN, PANEL_URL
 
 _LOGGER = logging.getLogger(__name__)
 
-URL_PATH = PANEL_URL
 STATIC_URL = "/nudge_static"
 _STATIC_KEY = f"{DOMAIN}_static_registered"  # static paths can't be removed: register once per run
 
@@ -31,21 +29,20 @@ async def async_register(hass: HomeAssistant, version: str) -> None:
         folder = Path(__file__).parent / "frontend"
         await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(folder), cache_headers=False)])
         hass.data[_STATIC_KEY] = True
-    if URL_PATH in hass.data.get(frontend.DATA_PANELS, {}):
+    if PANEL_URL in hass.data.get(frontend.DATA_PANELS, {}):
         return
     await panel_custom.async_register_panel(
         hass,
-        frontend_url_path=URL_PATH,
+        frontend_url_path=PANEL_URL,
         webcomponent_name="nudge-panel",
         sidebar_title="Nudge",
         sidebar_icon="mdi:map-marker-alert",
         module_url=f"{STATIC_URL}/nudge-panel.js?v={version}",  # version busts the phone app's cache
         require_admin=False,
     )
-    _LOGGER.debug("Sidebar screen registered at /%s", URL_PATH)
+    _LOGGER.debug("Sidebar screen registered at /%s", PANEL_URL)
 
 
 def async_unregister(hass: HomeAssistant) -> None:
-    if URL_PATH not in hass.data.get(frontend.DATA_PANELS, {}):
-        return
-    frontend.async_remove_panel(hass, URL_PATH)
+    if PANEL_URL in hass.data.get(frontend.DATA_PANELS, {}):
+        frontend.async_remove_panel(hass, PANEL_URL)
