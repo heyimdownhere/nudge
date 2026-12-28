@@ -155,10 +155,8 @@ class NudgeEngine:
 
     async def async_start(self) -> None:
         self.reminders = (await self._store.async_load()) or {}
-        await self.claude.async_load()
-        await self.place_opts.async_load()
-        for labels in self.labels.values():
-            await labels.async_load()
+        for part in (self.claude, self.place_opts, *self.labels.values()):
+            await part.async_load()
         state = self.hass.states.get(self.person)
         if state is not None and state.state not in NOT_A_PLACE:
             self._where = state.state
@@ -196,10 +194,8 @@ class NudgeEngine:
             self._lists_unsub = None
         # Write now: a delayed save still pending would be lost on reload.
         await self._store.async_save(self.reminders)
-        await self.claude.async_flush()
-        await self.place_opts.async_flush()
-        for labels in self.labels.values():
-            await labels.async_flush()
+        for part in (self.claude, self.place_opts, *self.labels.values()):
+            await part.async_flush()
 
     def _save(self) -> None:
         self._store.async_delay_save(lambda: self.reminders, 1)
@@ -1065,12 +1061,10 @@ class NudgeEngine:
         lon = person.attributes.get("longitude") if person else None
         if lat is None or lon is None:
             self.claude.record(event="zone_error", place=rem["place"], error="no location for the person")
-            await self._notify(
-                {
-                    "title": "Nudge: couldn't read your location",
-                    "message": "Check that location is on in the Home Assistant app, then try again.",
-                    "data": {"tag": f"nudge-zone-{uid}-err", "channel": PRIORITY["low"]["channel"]},
-                }
+            await self.async_notice(
+                f"nudge-zone-{uid}-err",
+                "Nudge: couldn't read your location",
+                "Check that location is on in the Home Assistant app, then try again.",
             )
             return
         await self._make_zone(uid, lat, lon, how="where you were", fire_now=True)
@@ -1124,12 +1118,10 @@ class NudgeEngine:
                     else:
                         self._start(rid, r)
             self._save()
-        await self._notify(
-            {
-                "title": f"📍 Saved the “{name}” zone",
-                "message": f"From {how}. Move or delete it any time in Settings → Areas, labels & zones → Zones.",
-                "data": {"tag": f"nudge-zone-{uid}-saved", "channel": PRIORITY["low"]["channel"]},
-            }
+        await self.async_notice(
+            f"nudge-zone-{uid}-saved",
+            f"📍 Saved the “{name}” zone",
+            f"From {how}. Move or delete it any time in Settings → Areas, labels & zones → Zones.",
         )
 
     @staticmethod
@@ -1159,6 +1151,11 @@ class NudgeEngine:
         if at is None or dt_util.utcnow() - at >= RECLEAR_AFTER:
             _LOGGER.info("Button tapped on %s, which is already done: taking it off the phone again", tag)
             await self.async_clear_tag(tag)
+
+    async def async_notice(self, tag: str, title: str, message: str, report: bool = True) -> None:
+        """Something to know, quietly."""
+        data = {"tag": tag, "channel": PRIORITY["low"]["channel"]}
+        await self._notify({"title": title, "message": message, "data": data}, report)
 
     async def _notify(self, payload: dict[str, Any], report: bool = True) -> None:
         try:

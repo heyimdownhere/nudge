@@ -15,8 +15,6 @@ from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
 
-from .const import PRIORITY
-
 if TYPE_CHECKING:
     from .engine import NudgeEngine
 
@@ -59,7 +57,9 @@ class Problems:
         due = notify or (notify_after is not None and now - self._since[kind] >= notify_after)
         if due and kind not in self._notified:
             self._notified.add(kind)
-            self.engine.hass.async_create_task(self._tell_phone(kind, message))
+            # report=False: a failing notification can't be reported by notification
+            notice = self.engine.async_notice(f"nudge-problem-{kind}", "⚠️ Nudge", message, report=False)
+            self.engine.hass.async_create_task(notice)
 
     def resolved(self, kind: str, message: str | None = None) -> None:
         """The problem is gone: log that once, and let a new occurrence notify again."""
@@ -76,7 +76,3 @@ class Problems:
         self.engine.update_listeners()
         if was_notified:
             self.engine.hass.async_create_task(self.engine.async_clear_tag(f"nudge-problem-{kind}"))
-
-    async def _tell_phone(self, kind: str, message: str) -> None:
-        data: dict[str, Any] = {"tag": f"nudge-problem-{kind}", "channel": PRIORITY["low"]["channel"]}
-        await self.engine._notify({"title": "⚠️ Nudge", "message": message, "data": data}, report=False)
