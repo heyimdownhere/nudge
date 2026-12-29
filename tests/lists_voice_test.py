@@ -7,10 +7,11 @@ import pytest
 from homeassistant.components.conversation import async_converse
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.setup import async_setup_component
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.nudge.const import DOMAIN
 
-from nudge_common import lists, move, sensor, start, tap
+from nudge_common import DATA, lists, move, sensor, start, tap
 
 # -- place to-do lists ---------------------------------------------------------
 
@@ -144,3 +145,37 @@ async def test_voice_unregistered_on_unload(hass, world, assist):
     await hass.async_block_till_done()
     assert "Costco" not in (await say(hass, "Add batteries to my Costco list"))[:30] or world.added == []
     assert world.added == []
+
+
+async def test_voice_moves_to_the_other_setup_and_back(hass, world, assist):
+    """Two setups: one answers at a time. The other takes over while the first is unloaded."""
+    await start(hass, world, [])
+    first = hass.config_entries.async_entries(DOMAIN)[0]
+    second = MockConfigEntry(domain=DOMAIN, title="Alex", data={**DATA, "todo_entity": "todo.alex"})
+    hass.states.async_set("todo.alex", "0", {"friendly_name": "Alex"})
+    second.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(second.entry_id)
+    await hass.async_block_till_done()
+    went_to = []
+
+    async def add_item(call):
+        went_to.append(call.data["entity_id"])
+
+    hass.services.async_register("todo", "add_item", add_item)
+
+    async def added_to() -> list[str]:
+        went_to.clear()
+        await say(hass, "Add batteries to my gym list")
+        await hass.async_block_till_done()
+        return list(went_to)
+
+    assert await added_to() == ["todo.my_tasks"]
+    assert await hass.config_entries.async_unload(first.entry_id)
+    assert await added_to() == ["todo.alex"]
+    assert await hass.config_entries.async_setup(first.entry_id)
+    await hass.async_block_till_done()
+    assert await added_to() == ["todo.my_tasks"]
+    assert await hass.config_entries.async_unload(second.entry_id)  # not the one that answers
+    assert await added_to() == ["todo.my_tasks"]
+    assert await hass.config_entries.async_unload(first.entry_id)
+    assert await added_to() == []

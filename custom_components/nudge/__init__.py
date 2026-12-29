@@ -23,7 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-VOICE_OWNER = f"{DOMAIN}_voice_owner"  # hass.data key: the setup whose engine answers Assist
+VOICE = f"{DOMAIN}_voice"  # hass.data key: (entry id, undo) of the setup that answers Assist
 
 UID = {vol.Required("uid"): cv.string}
 NAME_OR_NONE = vol.Any(None, cv.string)
@@ -154,17 +154,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await panel.async_register(hass, (await async_get_integration(hass, DOMAIN)).version or "0")
     except Exception as err:
         _LOGGER.warning("Couldn't add the Nudge screen or the quick-add card: %s", err, exc_info=True)
-    # Only the first setup teaches Assist its sentences, so two setups don't both answer
-    # "add X to my Costco list".
-    if hass.data.setdefault(VOICE_OWNER, entry.entry_id) == entry.entry_id and (undo := assist.async_register(hass, engine)):
-
-        def release_voice() -> None:  # must return None: HA runs whatever is returned
-            undo()
-            hass.data.pop(VOICE_OWNER, None)
-
-        entry.async_on_unload(release_voice)
+    _give_voice(hass)
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     return True
+
+
+def _give_voice(hass: HomeAssistant) -> None:
+    """Have the first loaded setup, and only that one, answer Nudge's Assist sentences.
+
+    Two would both add "X to my Costco list". Called whenever a setup loads or unloads: another
+    one takes over from the first, and gives the sentences back when it returns.
+    """
+    loaded = hass.data.get(DOMAIN, {})
+    first = next((e.entry_id for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id in loaded), None)
+    owner, undo = hass.data.get(VOICE, (None, None))
+    if owner == first:
+        return
+    if undo:
+        undo()
+    hass.data[VOICE] = (first, assist.async_register(hass, loaded[first]) if first else None)
 
 
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
@@ -177,6 +185,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     engine: NudgeEngine | None = hass.data[DOMAIN].pop(entry.entry_id, None)
     if engine is not None:
         await engine.async_stop()
+    _give_voice(hass)
     if not hass.data[DOMAIN]:
         panel.async_unregister(hass)  # last setup gone: take the screen out of the sidebar
     return True
