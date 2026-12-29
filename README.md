@@ -106,6 +106,22 @@ Nudge adds a page to the Home Assistant sidebar with three tabs: Reminders, To-d
 
 The same task added twice shows as one row, and ticking it off completes both. To-dos more than 60 days overdue can be cleared in one go.
 
+## Quick add card
+
+A small card for any dashboard: type "buy milk when I get home" or "add batteries to my Costco list" and press Enter. It tells you how Nudge read it, and keeps your text if adding it failed. The buttons under the box write a place after your task.
+
+To add it, edit a dashboard → **Add card** → search for **Nudge quick add**. It comes with Nudge, so there's no resource to add. Everything is optional:
+
+```yaml
+type: custom:nudge-quick-add-card
+title: Add a reminder
+places: [zone.home, zone.costco]   # which zones get a button; left out: home and up to 7 others
+hide_places: false
+entity: sensor.nudge_alex_reminders   # only with more than one Nudge setup
+```
+
+Automations can use the same thing: `nudge.add` takes a `text` and can answer how it was read.
+
 ## Claude (optional)
 
 When Nudge's own rules can't read a task, it can ask Claude Haiku whether it's a location reminder. That needs an Anthropic API key and costs about $0.0001 a task, with a daily limit of 100 calls. Each wording is asked once. Without a key, Nudge just notes the task in its log.

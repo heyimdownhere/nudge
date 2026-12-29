@@ -2,6 +2,9 @@
 
 The page itself is frontend/nudge-panel.js (a plain web component, no build step). It reads
 the reminders sensor and acts through Nudge's and the to-do list's services.
+
+frontend/nudge-quick-add-card.js is the dashboard card. Home Assistant loads it on every page as an
+extra module, so nobody has to add a dashboard resource by hand.
 """
 
 from __future__ import annotations
@@ -29,6 +32,9 @@ async def async_register(hass: HomeAssistant, version: str) -> None:
         folder = Path(__file__).parent / "frontend"
         await hass.http.async_register_static_paths([StaticPathConfig(STATIC_URL, str(folder), cache_headers=False)])
         hass.data[_STATIC_KEY] = True
+        # Stays until a restart, like the files: a card on a dashboard says that Nudge isn't
+        # running, where Home Assistant would only say it doesn't know the card.
+        frontend.add_extra_js_url(hass, f"{STATIC_URL}/nudge-quick-add-card.js?v={version}")
     if PANEL_URL in hass.data.get(frontend.DATA_PANELS, {}):
         return
     await panel_custom.async_register_panel(

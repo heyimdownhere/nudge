@@ -58,6 +58,7 @@ from homeassistant.components.http import StaticPathConfig
 psig = inspect.signature(pc.async_register_panel).parameters
 check("panel_custom.async_register_panel(frontend_url_path, webcomponent_name, sidebar_title, sidebar_icon, module_url, require_admin)", all(k in psig for k in ("frontend_url_path", "webcomponent_name", "sidebar_title", "sidebar_icon", "module_url", "require_admin")))
 check("frontend.DATA_PANELS + async_remove_panel", hasattr(fe, "DATA_PANELS") and hasattr(fe, "async_remove_panel"))
+check("frontend.add_extra_js_url(hass, url) (the quick-add card)", list(inspect.signature(fe.add_extra_js_url).parameters)[:2] == ["hass", "url"])
 check("http StaticPathConfig(url_path, path, cache_headers)", all(k in inspect.signature(StaticPathConfig).parameters for k in ("url_path", "path", "cache_headers")))
 print("ALL OK" if ok else "SOME CHECKS FAILED")
 sys.exit(0 if ok else 1)

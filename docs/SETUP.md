@@ -88,6 +88,8 @@ You don't have to make zones first. If you name a place without one, Nudge asks 
 2. Within about 30 seconds it's on the Nudge screen under Waiting.
 3. Leave home. You get "📍 Leaving home" with your task. Tap **✅ Done** and it's ticked off in Google Tasks too.
 
+To add tasks from a dashboard: edit it → **Add card** → **Nudge quick add** ([README](../README.md#quick-add-card)).
+
 ## 6. Claude (optional)
 
 For wordings the built-in rules can't read, at about $0.0001 a task.
@@ -125,4 +127,5 @@ To check it without a phone: Settings → Voice assistants → ⋮ → *Try it*,
 | A plain task became a reminder, or the other way round | Rename it in Google Tasks |
 | A notification stays after ✅ Done | The phone missed the message that removes it. Tap Done again |
 | A task isn't in its project | On the Nudge screen → Projects, tap the project and add the name it was heard as |
+| The dashboard doesn't know the Nudge quick add card | Restart Home Assistant after installing or updating Nudge, then reload the page (in the app: close it and open it again) |
 | Anything else | Look for "nudge" in Settings → System → Logs, or download the diagnostics from Nudge's ⋮ menu. They hold the last 300 entries: tasks the rules couldn't read, Claude's answers and cost, place searches and problems |

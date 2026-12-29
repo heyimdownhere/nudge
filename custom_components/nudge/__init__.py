@@ -8,7 +8,7 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.loader import async_get_integration
@@ -51,6 +51,13 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
             if uid in engine.reminders or await engine.async_find_task(uid) is not None:
                 return engine
         raise ServiceValidationError(f"No open task with id {uid} (already done?)")
+
+    async def add(call: ServiceCall) -> ServiceResponse:
+        """A task typed the way you'd say it. Answers how it was read."""
+        found = engines()
+        if (lst := call.data.get("list")) and not (found := [e for e in found if e.todo == lst]):
+            raise ServiceValidationError(f"{lst} isn't the main task list of a Nudge setup")
+        return await assist.NudgeAssist(found[0]).async_add_typed(call.data["text"], call.context)
 
     async def done(call: ServiceCall) -> None:
         uid = call.data["uid"]
@@ -130,6 +137,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         "save_label": (save_label, {**LABEL, vol.Optional("aliases"): vol.All(cv.ensure_list, [cv.string])}),
         "delete_label": (delete_label, LABEL),
     }
+    # list = the main list of the setup it's for; left out: the first setup's
+    add_fields = vol.Schema({vol.Required("text"): cv.string, vol.Optional("list"): cv.entity_id})
+    hass.services.async_register(DOMAIN, "add", add, add_fields, supports_response=SupportsResponse.OPTIONAL)
     for name, (handler, fields) in services.items():
         hass.services.async_register(DOMAIN, name, handler, vol.Schema(fields))
     return True
@@ -143,7 +153,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     try:  # the screen is a nice-to-have: reminders must work even if it can't load
         await panel.async_register(hass, (await async_get_integration(hass, DOMAIN)).version or "0")
     except Exception as err:
-        _LOGGER.warning("Couldn't add the Nudge screen to the sidebar: %s", err, exc_info=True)
+        _LOGGER.warning("Couldn't add the Nudge screen or the quick-add card: %s", err, exc_info=True)
     # Only the first setup teaches Assist its sentences, so two setups don't both answer
     # "add X to my Costco list".
     if hass.data.setdefault(VOICE_OWNER, entry.entry_id) == entry.entry_id and (undo := assist.async_register(hass, engine)):

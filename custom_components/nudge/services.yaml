@@ -1,3 +1,15 @@
+add:
+  fields:
+    text:
+      required: true
+      example: "Buy milk when I get home"
+      selector:
+        text:
+    list:
+      required: false
+      selector:
+        entity:
+          domain: todo
 done:
   fields:
     uid:

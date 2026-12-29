@@ -81,6 +81,20 @@
     }
   },
   "services": {
+    "add": {
+      "name": "Add",
+      "description": "Adds a reminder or to-do from a sentence, like \"Buy milk when I get home\" or \"Add batteries to my Costco list\". Can return how it was read.",
+      "fields": {
+        "text": {
+          "name": "Text",
+          "description": "What to add, the way you would say it."
+        },
+        "list": {
+          "name": "Task list",
+          "description": "The main task list of the Nudge setup to add to. Leave empty if you have one setup."
+        }
+      }
+    },
     "done": {
       "name": "Mark done",
       "description": "Ticks a reminder off: clears it from the phone and completes the task in the list.",
