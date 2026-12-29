@@ -1,0 +1,10 @@
+# Weekly pull requests for newer GitHub Actions. cooldown: a new version is offered after a week, so a hijacked one
+# has been noticed by then (security fixes do not wait).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions: { patterns: ["*"] }
