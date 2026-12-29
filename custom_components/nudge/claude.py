@@ -246,9 +246,11 @@ class ClaudeFallback:
 
     def forget(self, open_uids: set[str]) -> None:
         """Drop cached answers for tasks that are gone."""
-        for uid in [u for u in self.cache if u not in open_uids]:
+        gone = [uid for uid in self.cache if uid not in open_uids]
+        for uid in gone:
             del self.cache[uid]
-        self._save()
+        if gone:  # called on every sync: most have nothing to write
+            self._save()
 
     async def async_ask(self, todo: list[tuple[str, str]]) -> bool:
         """Ask Claude about (uid, summary) pairs, one at a time. True if anything new was learned."""

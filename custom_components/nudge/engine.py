@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -145,6 +146,7 @@ class NudgeEngine:
             hass, entry.entry_id, opts[CONF_CLAUDE_KEY], int(opts[CONF_CLAUDE_CAP]), self.problems
         )
         self.reminders: dict[str, dict[str, Any]] = {}
+        self._written: dict[str, dict[str, Any]] = {}  # the reminders as last written to the store
         self._unsubs: list = []
         self._last_sync: datetime | None = None
         self._last_refresh: datetime | None = None
@@ -155,6 +157,7 @@ class NudgeEngine:
 
     async def async_start(self) -> None:
         self.reminders = (await self._store.async_load()) or {}
+        self._written = deepcopy(self.reminders)
         for part in (self.claude, self.place_opts, *self.labels.values()):
             await part.async_load()
         state = self.hass.states.get(self.person)
@@ -193,13 +196,20 @@ class NudgeEngine:
             self._lists_unsub()
             self._lists_unsub = None
         # Write now: a delayed save still pending would be lost on reload.
-        await self._store.async_save(self.reminders)
+        await self._store.async_save(self._data())
         for part in (self.claude, self.place_opts, *self.labels.values()):
             await part.async_flush()
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: self.reminders, 1)
+        # Every sync ends here, and most change nothing. Compared with what was written, not
+        # tracked per change, so one made in place anywhere is still caught by the next sync.
+        if self.reminders != self._written:
+            self._store.async_delay_save(self._data, 1)
         self.update_listeners()
+
+    def _data(self) -> dict[str, dict[str, Any]]:
+        self._written = deepcopy(self.reminders)
+        return self._written
 
     @callback
     def async_add_listener(self, listener) -> Any:
