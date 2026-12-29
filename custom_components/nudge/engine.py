@@ -251,7 +251,7 @@ class NudgeEngine:
         except Exception as err:  # list unavailable, e.g. Google offline
             self.problems.report(
                 key,
-                f"Can't read the task list {entity_id}: {err or type(err).__name__}. Reminders added meanwhile wait until it's back.",
+                f"Can't read the task list {entity_id}: {str(err) or type(err).__name__}. Reminders added meanwhile wait until it's back.",
                 notify_after=timedelta(minutes=10),
             )
             return None
@@ -583,7 +583,7 @@ class NudgeEngine:
                 "homeassistant", "update_entity", {"entity_id": self.lists}, blocking=True
             )
         except Exception as err:  # offline, or the list doesn't support it: use what we have
-            self.problems.report("tasks_refresh", f"Couldn't ask Google Tasks for new tasks: {err or type(err).__name__}")
+            self.problems.report("tasks_refresh", f"Couldn't ask Google Tasks for new tasks: {str(err) or type(err).__name__}")
         else:
             self.problems.resolved("tasks_refresh")
         await self.async_sync()
@@ -659,7 +659,7 @@ class NudgeEngine:
                     "todo", "update_item", {"item": uid, "status": "completed"}, target={"entity_id": lst}, blocking=True
                 )
             except Exception as err:  # Google offline, timed out, ...
-                _LOGGER.info("Ticking off %s in %s failed: %s", uid, lst, err or type(err).__name__)
+                _LOGGER.info("Ticking off %s in %s failed: %s", uid, lst, str(err) or type(err).__name__)
             else:
                 return True
         return False
@@ -766,7 +766,7 @@ class NudgeEngine:
         self._save()
 
         where = "Arrived at" if rem["event"] == "arrive" else "Leaving"
-        place = "home" if rem["place"] == "home" else rem["place"].title()
+        place = "home" if rem["place"] == "home" else place_name(rem["place"])
         title = f"📍 {where} {place}" + (f" · reminder {rem['count']}" if rem["count"] > 1 else "")
         snooze = {"action": f"{ACTION_SNOOZE}{uid}", "title": f"⏰ {int(self.snooze.total_seconds() // 60)} min"}
         await self._notify_reminder(uid, title, rem["text"], rem["priority"], snooze)
@@ -796,7 +796,7 @@ class NudgeEngine:
             return
         rem["told"] = True
         self._save()
-        there = "home" if rem["place"] == "home" else f"at {rem['place'].title()}"
+        there = "home" if rem["place"] == "home" else f"at {place_name(rem['place'])}"
         message = f"I'll remind you at {clock_label(rem['after'])}: {rem['text']}"
         await self._notify_reminder(uid, f"📍 You're already {there}", message, "normal")
 
@@ -987,7 +987,7 @@ class NudgeEngine:
             try:
                 found = await places.async_find(self.hass, place, lat, lon, self.zone_search_km)
             except Exception as err:  # offline, rate limited...: fall back to "I'm here now"
-                self.problems.report("place_search", f"OpenStreetMap search for {place!r} failed: {err or type(err).__name__}")
+                self.problems.report("place_search", f"OpenStreetMap search for {place!r} failed: {str(err) or type(err).__name__}")
                 self.claude.record(event="zone_lookup", place=place, error=str(err) or type(err).__name__)
             else:
                 self.claude.record(
@@ -1162,4 +1162,4 @@ class NudgeEngine:
             await self.hass.services.async_call("notify", self.notify, payload, blocking=False)
         except Exception as err:
             if report:  # (a failing notification can't be reported by notification)
-                self.problems.report("notify", f"Couldn't send to notify.{self.notify}: {err or type(err).__name__}", exc=err)
+                self.problems.report("notify", f"Couldn't send to notify.{self.notify}: {str(err) or type(err).__name__}", exc=err)
