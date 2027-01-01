@@ -168,4 +168,4 @@ Two things I looked at and left out. A standalone app would have to rebuild the 
 
 ## Licence
 
-MIT. The map uses [MapLibre GL](custom_components/nudge/frontend/maplibre/LICENSE.txt) (BSD-3, included), OpenFreeMap and OpenStreetMap data.
+GPL-3.0 (see [LICENSE](LICENSE); versions up to 2027-01-01 were MIT). The map uses [MapLibre GL](custom_components/nudge/frontend/maplibre/LICENSE.txt) (BSD-3, included), OpenFreeMap and OpenStreetMap data.
